@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 from .ibss import F64, FitError, ibss
-from .ldcheck import estimate_s
+from .ldcheck import MODES, estimate_s, has_nan
 from .sets import credible_sets, labels, pip, rsum
 from .stages import Stages
 
@@ -80,10 +80,6 @@ def as_matrix(R, device, dtype):
     return X.to(device=device, dtype=dtype)
 
 
-def has_nan(X, rows=1024):
-    return any(torch.isnan(X[i:i + rows]).any().item() for i in range(0, X.shape[0], rows))
-
-
 def nan_in_columns(X, present, rows=1024):
     """Whether each column's own block of X holds a NaN."""
     keep = present.to(X.dtype)
@@ -133,7 +129,7 @@ def mask_columns(mask, p, G):
 
 def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, estimate_residual_variance=False,
               coverage=0.95, min_abs_corr=0.5, max_iter=100, tol=1e-3, check_ld=True, mask=None, susier="0.12.35",
-              device=None, dtype=torch.float64):
+              ld_check_mode="exact", device=None, dtype=torch.float64):
     """Fine-map G regions that share one LD matrix, each as gwas2atlas's susie_rss.R does.
 
     Z: p x G Z-scores; R: p x p LD correlations, numpy or torch, never modified; n, L, coverage,
@@ -141,10 +137,15 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
     vector, a p x G matrix or a list of G vectors or Nones; mask: p x G (or length p) booleans, False
     where a column lacks a variant, which is then fitted as if it were not in R at all. susier picks
     the release to match: "0.12.35" or "0.14.2", which weighs priors as log(weight + sqrt(eps)).
+    ld_check_mode "exact" computes a masked column's s from its own submatrix, as susie_rss.R would;
+    "approx" computes it from one eigendecomposition of the full R shared by all columns, which is faster
+    but can move s by about 1e-5 where R is not positive definite. It changes s only, never the fit.
     A column on which susieR would stop gets its message in error and NaN results; nothing is raised.
     """
     if susier not in VERSIONS:
         raise ValueError(f"susier must be one of {', '.join(VERSIONS)}")
+    if ld_check_mode not in MODES:
+        raise ValueError(f"ld_check_mode must be one of {', '.join(MODES)}")
     device = pick_device(device)
     stages = Stages(device)
     Z = np.asarray(Z, dtype=np.float64)
@@ -169,7 +170,7 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
         with stages("ld_check"):
             cols = np.flatnonzero(check_ld)
             s[cols] = estimate_s(torch.as_tensor(Z[:, cols], device=device), X,
-                                 None if present is None else present[:, cols])
+                                 None if present is None else present[:, cols], mode=ld_check_mode)
 
     with stages("fit"):
         error = [None] * G

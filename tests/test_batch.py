@@ -11,6 +11,7 @@ import torch
 
 from susie_torch import FitError, fit, fit_batch
 from susie_torch.cli import main
+from susie_torch.fit import adjust_z
 
 ROOT = Path(__file__).resolve().parents[1]
 TOL = 1e-6
@@ -97,6 +98,52 @@ def test_missing_ld_values_inside_and_outside_a_column():
     out = fit_batch(np.stack([z, z], 1), R, 5000, mask=mask, check_ld=False)
     assert out.error[0] == "Input XtX matrix contains NAs"
     assert out.error[1].startswith("R has missing values")
+
+
+def test_approx_ld_check_is_exact_on_positive_definite_ld(batch):
+    Z, R, settings, out = batch
+    approx = fit_batch(Z, R, **settings, ld_check_mode="approx")
+    full = settings["mask"].all(0)
+    assert np.array_equal(approx.s[full], out.s[full])
+    assert np.abs(approx.s - out.s).max() <= TOL
+    assert np.array_equal(approx.pip, out.pip, equal_nan=True)
+
+
+def test_approx_ld_check_uses_the_full_matrix_projection():
+    from susie_torch.brent import fmin_batch
+    from susie_torch.ldcheck import eigen
+
+    z, R = region(12, p=80)
+    rng = np.random.default_rng(13)
+    noise = rng.standard_normal(R.shape) * 0.05
+    R = R + (noise + noise.T) / 2
+    np.fill_diagonal(R, 1.0)
+    keep = np.ones(80, dtype=bool)
+    keep[rng.choice(80, 12, replace=False)] = False
+    lam, vec = eigen(torch.as_tensor(R))
+    A = ((vec * lam) @ vec.T).numpy()[np.ix_(keep, keep)]
+    zo = adjust_z(z, 5000)[keep]
+
+    def nll(s, idx):
+        S = [(1 - x) * A + x * np.eye(A.shape[0]) for x in s]
+        return np.array([0.5 * np.linalg.slogdet(m)[1] + 0.5 * zo @ np.linalg.solve(m, zo) for m in S])
+
+    out = fit_batch(z, R, 5000, mask=keep, ld_check_mode="approx")
+    assert abs(out.s[0] - fmin_batch(nll, 0.0, 1.0, 1)[0]) <= TOL
+    assert abs(out.s[0] - fit_batch(z, R, 5000, mask=keep).s[0]) > 1e-3
+
+
+def test_approx_ld_check_falls_back_to_exact_when_ld_has_nan():
+    z, R = region(7, p=40)
+    R = R.copy()
+    R[3, 5] = R[5, 3] = np.nan
+    mask = np.ones((40, 2), dtype=bool)
+    mask[[3, 9], 1] = False
+    exact = fit_batch(np.stack([z, z], 1), R, 5000, mask=mask)
+    approx = fit_batch(np.stack([z, z], 1), R, 5000, mask=mask, ld_check_mode="approx")
+    assert approx.s[1] == exact.s[1] and np.isfinite(exact.s[1])
+    with pytest.raises(ValueError, match="ld_check_mode"):
+        fit_batch(z, R, 5000, ld_check_mode="schur")
 
 
 def test_susier_014_differs_only_through_the_prior():
