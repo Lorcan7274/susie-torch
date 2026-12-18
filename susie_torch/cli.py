@@ -1,0 +1,107 @@
+import argparse
+import math
+import sys
+import warnings
+
+import numpy as np
+import torch
+
+from .fit import adjust_z, fit_suff_stat, pick_device
+from .ibss import FitError
+from .ldcheck import estimate_s
+from .rformat import format_r
+from .stages import Stages
+
+LOGICAL = {"TRUE": True, "true": True, "True": True, "T": True,
+           "FALSE": False, "false": False, "False": False, "F": False}
+
+
+def logical(text):
+    if text not in LOGICAL:
+        raise argparse.ArgumentTypeError(f"{text!r} is not TRUE or FALSE")
+    return LOGICAL[text]
+
+
+def read_numbers(path):
+    """The numbers of a whitespace-separated text file, as R's scan() reads them."""
+    with open(path) as fh:
+        return np.array([math.nan if w == "NA" else float(w) for w in fh.read().split()], dtype=np.float64)
+
+
+def read_ld(path, m, device, dtype, chunk_bytes=1 << 26):
+    """An m x m float32 file as R's readBin and dim<- lay it out (column-major), read in chunks onto the device."""
+    A = torch.empty((m, m), dtype=dtype, device=device)
+    rows = max(1, chunk_bytes // (4 * m))
+    with open(path, "rb") as fh:
+        for start in range(0, m, rows):
+            k = min(rows, m - start)
+            block = np.fromfile(fh, dtype="<f4", count=k * m)
+            if block.size != k * m:
+                raise ValueError(f"{path} holds fewer than {m} x {m} float32 values")
+            A[start:start + k] = torch.from_numpy(block.reshape(k, m)).to(device=device, dtype=dtype)
+    return A.T
+
+
+def write_results(prefix, result):
+    converged = "TRUE" if result.converged else "FALSE"
+    with open(f"{prefix}.susie.tsv", "w") as fh:
+        fh.write("pip\tcs\tconverged\n")
+        for p, c in zip(result.pip, result.cs):
+            fh.write(f"{format_r(p)}\t{'NA' if math.isnan(c) else int(c)}\t{converged}\n")
+
+
+def parser():
+    ap = argparse.ArgumentParser(prog="susie-torch", description="susie_rss.R of gwas2atlas, in PyTorch.")
+    ap.add_argument("z_file")
+    ap.add_argument("ld_f32")
+    ap.add_argument("n", type=float)
+    ap.add_argument("max_causal", type=lambda x: int(float(x)))
+    ap.add_argument("coverage", type=float)
+    ap.add_argument("out_prefix")
+    ap.add_argument("prior_file", help="a file of prior weights, or none")
+    ap.add_argument("estimate_residual_variance", type=logical)
+    ap.add_argument("check_ld", type=logical)
+    ap.add_argument("--device", help="cpu, cuda or cuda:N (default: cuda if available)")
+    ap.add_argument("--dtype", choices=["float64", "float32"], default="float64",
+                    help="precision of the LD matrix and its products (default float64)")
+    ap.add_argument("--threads", type=int, help="CPU threads for torch")
+    return ap
+
+
+def run(args):
+    """susie_rss.R's steps in its order; the Result, with each step's time and peak memory in stats."""
+    if args.threads:
+        torch.set_num_threads(args.threads)
+    device = pick_device(args.device)
+    dtype = getattr(torch, args.dtype)
+    stages = Stages(device)
+    with stages("load"):
+        z = read_numbers(args.z_file)
+        prior = None if args.prior_file == "none" else read_numbers(args.prior_file)
+        X = read_ld(args.ld_f32, z.size, device, dtype)
+    z = adjust_z(z, args.n)
+    s = None
+    if args.check_ld:
+        with stages("ld_check"):
+            s = estimate_s(torch.as_tensor(z, device=device), X)
+    with open(f"{args.out_prefix}.susie.lambda.txt", "w") as fh:
+        fh.write(("NA" if s is None else format_r(s, digits=7)) + "\n")
+    result = fit_suff_stat(z, X, args.n, args.max_causal, args.coverage, prior, args.estimate_residual_variance, stages)
+    write_results(args.out_prefix, result)
+    result.s = s
+    return result
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    warnings.simplefilter("always")
+    try:
+        run(args)
+    except FitError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

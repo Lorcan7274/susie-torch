@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "susie-torch"
+version = "0.1.0"
+description = "SuSiE fine-mapping from summary statistics in PyTorch, matching susieR 0.12.35 as gwas2atlas calls it"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["numpy", "torch>=2.1"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+validate = ["pandas", "scipy"]
+
+[project.scripts]
+susie-torch = "susie_torch.cli:main"
+
+[tool.setuptools]
+packages = ["susie_torch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
