@@ -194,8 +194,9 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
                 error[g] = MASKED_NAN
             elif priors[g] is None:
                 prior[here, g] = 1.0 / here.sum()
-            elif np.all(priors[g][here] == 0):
-                error[g] = "Prior weight should greater than 0 for at least one variable."
+            elif not ((priors[g][here] != 0) & ~np.isnan(priors[g][here])).any():
+                error[g] = "missing value where TRUE/FALSE needed" if np.isnan(priors[g][here]).any() else \
+                    "Prior weight should greater than 0 for at least one variable."
             else:
                 prior[here, g] = priors[g][here] / rsum(priors[g][here])
         Xty[~keep | np.isnan(Xty)] = 0.0

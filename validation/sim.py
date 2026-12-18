@@ -5,6 +5,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -12,9 +14,14 @@ import common  # noqa: E402
 import simulate  # noqa: E402
 
 
-def inputs(case, work):
+def inputs(case, work, ref_dir=None):
+    """The case's input files; Z-scores come from the reference when it kept them, since BLAS may round differently."""
     z, ld, prior = simulate.region(case["seed"], case["p"], case["n"], case["causal"], duplicates=case["duplicates"],
-                                   copies=case["copies"], prior=case["prior"], flips=case["flips"])
+                                   copies=case["copies"], prior=case["prior"], flips=case["flips"],
+                                   broken=case["broken"], nan_z=case["nan_z"])
+    kept = None if ref_dir is None else Path(ref_dir) / "z.txt.gz"
+    if kept is not None and kept.exists():
+        z = np.loadtxt(kept)
     return common.write_inputs(Path(work) / case["id"], z, ld, prior)
 
 
@@ -35,11 +42,11 @@ def compare(args):
         ref_dir = Path(args.ref) / case["id"]
         r_status = json.loads((ref_dir / "status.json").read_text())
         work = Path(args.work) / case["id"]
-        sums = inputs(case, args.work)
+        sums = inputs(case, args.work, ref_dir)
         if sums != r_status["inputs"]:
             rows.append({"id": case["id"], "agree": False, "note": "inputs differ from the reference's"})
             continue
-        status, prefix, result = common.run_torch(work, case, args.device, args.dtype, args.threads)
+        status, prefix, result = common.run_torch(work, case, args.device, args.dtype, args.threads, args.susier)
         row = {"id": case["id"], **{k: case[k] for k in ("p", "L", "causal", "erv", "check_ld", "prior", "duplicates")},
                **common.compare(ref_dir, prefix, status, r_status, None if result is None else result.s)}
         rows.append(row)
@@ -79,6 +86,7 @@ def main():
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--dtype", default="float64")
     ap.add_argument("--threads", type=int)
+    ap.add_argument("--susier", default="0.12.35", help="the susieR release the reference ran")
     ap.add_argument("--only", help="comma-separated case ids")
     ap.add_argument("--out", help="write one JSON row per case here")
     args = ap.parse_args()

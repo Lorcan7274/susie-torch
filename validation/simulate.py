@@ -1,10 +1,13 @@
 import numpy as np
 
 
-def region(seed, p, n, causal, n_ref=1000, block=20, duplicates=0, copies=3, prior=None, flips=0):
+def region(seed, p, n, causal, n_ref=1000, block=20, duplicates=0, copies=3, prior=None, flips=0, broken=None,
+           nan_z=0):
     """Z-scores and float32 LD for a simulated region; duplicates groups of copies variants are perfectly correlated.
 
-    prior: None, "gamma" (all positive) or "sparse" (a third of the weights zero).
+    prior: None, "gamma" (all positive), "sparse" (a third of the weights zero) or "zero" (all zero);
+    broken: None, "nonpsd" (a 3-variant block no genotypes could give) or "nan_ld" (one missing pair);
+    nan_z: how many Z-scores are missing.
     """
     rng = np.random.default_rng(seed)
     unique = p - duplicates * (copies - 1)
@@ -26,8 +29,18 @@ def region(seed, p, n, causal, n_ref=1000, block=20, duplicates=0, copies=3, pri
     R, z = R[np.ix_(order, order)], z[order]
     if flips:
         z[rng.choice(p, flips, replace=False)] *= -1
+    if broken == "nonpsd":
+        R[:3, :] = R[:, :3] = 0.0
+        R[:3, :3] = [[1, 0.9, -0.9], [0.9, 1, 0.9], [-0.9, 0.9, 1]]
+        z[:3] = [5, -5, 5]
+    elif broken == "nan_ld":
+        R[3, 7] = R[7, 3] = np.nan
+    if nan_z:
+        z[rng.choice(p, nan_z, replace=False)] = np.nan
     weights = None
-    if prior == "gamma":
+    if prior == "zero":
+        weights = np.zeros(p)
+    elif prior == "gamma":
         weights = rng.gamma(0.5, size=p)
     elif prior == "sparse":
         weights = rng.gamma(0.5, size=p) * (rng.uniform(size=p) > 1 / 3)
@@ -65,10 +78,19 @@ def cases():
             check_ld=bool(rng.uniform() < 0.8), coverage=float(rng.choice([0.9, 0.95, 0.95, 0.99])),
             duplicates=int(rng.choice([0, 0, 0, p // 20])), copies=int(rng.choice([2, 3, 10])),
             flips=int(rng.choice([0, 0, 0, 0, p // 50]))))
+    errors = [
+        dict(p=100, n=50000, causal=1, L=10, broken="nonpsd", erv=True),
+        dict(p=100, n=50000, causal=1, L=10, broken="nonpsd"),
+        dict(p=100, n=50000, causal=1, L=10, prior="zero"),
+        dict(p=100, n=1, causal=1, L=10),
+        dict(p=300, n=50000, causal=2, L=10, nan_z=5),
+        dict(p=300, n=50000, causal=2, L=10, nan_z=5, check_ld=False),
+        dict(p=100, n=50000, causal=1, L=10, broken="nan_ld", check_ld=False),
+    ]
     out = []
-    for i, c in enumerate(fixed + drawn):
+    for i, c in enumerate(fixed + drawn + errors):
         c = {"seed": 1000 + i, "erv": False, "check_ld": True, "coverage": 0.95, "prior": None,
-             "duplicates": 0, "copies": 3, "flips": 0, **c}
+             "duplicates": 0, "copies": 3, "flips": 0, "broken": None, "nan_z": 0, **c}
         c["copies"] = min(c["copies"], max(2, c["p"] // max(c["duplicates"], 1)))
         out.append({"id": f"sim{i:03d}", **c})
     return out

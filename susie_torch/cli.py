@@ -1,4 +1,5 @@
 import argparse
+import json
 import math
 import sys
 import warnings
@@ -64,6 +65,7 @@ def parser():
     ap.add_argument("--dtype", choices=["float64", "float32"], default="float64",
                     help="precision of the LD matrix and its products (default float64)")
     ap.add_argument("--threads", type=int, help="CPU threads for torch")
+    ap.add_argument("--stats", help="write each step's time and peak memory here, as JSON")
     ap.add_argument("--susier", choices=VERSIONS, default=VERSIONS[0], help="susieR release to match (default 0.12.35)")
     return ap
 
@@ -83,6 +85,9 @@ def run(args):
                     check_ld=args.check_ld, susier=args.susier, device=device, dtype=X.dtype)
     out.stats.pop("load", None)
     out.stats = {**stages.stats, **out.stats}
+    if args.stats:
+        with open(args.stats, "w") as fh:
+            json.dump(out.stats, fh)
     with open(f"{args.out_prefix}.susie.lambda.txt", "w") as fh:
         fh.write(("NA" if not args.check_ld else format_r(float(out.s[0]), digits=7)) + "\n")
     result = single(out, args.max_causal, args.check_ld, 100)

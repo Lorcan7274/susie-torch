@@ -58,10 +58,11 @@ def run_r(rscript, script, work, case, ref_dir, threads=1):
     status = {"returncode": done.returncode, "seconds": time.perf_counter() - start,
               "stderr": done.stderr[-4000:], "inputs": {k: sha256(Path(work) / k) for k in INPUTS
                                                          if (Path(work) / k).exists()}}
-    for ext in (".susie.tsv", ".susie.lambda.txt"):
-        if os.path.exists(f"{prefix}{ext}"):
-            with open(f"{prefix}{ext}", "rb") as src, gzip.open(ref_dir / f"r{ext}.gz", "wb") as dst:
-                shutil.copyfileobj(src, dst)
+    for src, dst in [(f"{prefix}{ext}", f"r{ext}.gz") for ext in (".susie.tsv", ".susie.lambda.txt")] + \
+            [(Path(work) / "z.txt", "z.txt.gz")]:
+        if os.path.exists(src):
+            with open(src, "rb") as fin, gzip.open(ref_dir / dst, "wb") as fout:
+                shutil.copyfileobj(fin, fout)
     (ref_dir / "status.json").write_text(json.dumps(status, indent=1))
     return status
 
@@ -81,10 +82,10 @@ def read_text(path):
         return fh.read().strip()
 
 
-def run_torch(work, case, device, dtype, threads=None):
+def run_torch(work, case, device, dtype, threads=None, susier="0.12.35"):
     """Our CLI on the same files; (status, prefix) with status 0 or the FitError message."""
     prefix = Path(work) / f"t_{device}_{dtype}"
-    argv = arguments(work, case, prefix) + ["--device", device, "--dtype", dtype]
+    argv = arguments(work, case, prefix) + ["--device", device, "--dtype", dtype, "--susier", susier]
     if threads:
         argv += ["--threads", str(threads)]
     try:
@@ -100,6 +101,12 @@ def compare(ref_dir, prefix, status, r_status, s=None):
     if not row["r_ok"] or not row["t_ok"]:
         row["agree"] = row["r_ok"] == row["t_ok"]
         row["note"] = (r_status["stderr"].strip().splitlines() or [""])[-3:] if not row["r_ok"] else ""
+        if not row["r_ok"] and not row["t_ok"]:
+            row["same_error"] = " ".join(status.split()) in " ".join(r_status["stderr"].split())
+            lam = Path(ref_dir) / "r.susie.lambda.txt.gz"
+            row["s_r"] = read_text(lam) if lam.exists() else None
+            row["s_t"] = read_text(f"{prefix}.susie.lambda.txt")
+            row["agree"] = row["same_error"] and row["s_r"] == row["s_t"]
         return row
     rp, rc, rconv = read_tsv(Path(ref_dir) / "r.susie.tsv.gz")
     tp, tc, tconv = read_tsv(f"{prefix}.susie.tsv")

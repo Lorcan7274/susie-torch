@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+bench/work/
+h200-work/
+h200-results/
