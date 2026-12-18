@@ -41,8 +41,9 @@ def test_brent_treats_non_finite_as_largest_value():
 
 def test_in_cs_keeps_tied_variants_in_index_order():
     x = np.array([0.1, 0.3, 0.3, 0.2, 0.3, 0.1]) / 1.3
-    assert in_cs(x, 0.5).tolist() == [1, 2]
-    assert in_cs(x, 0.95).tolist() == [0, 1, 2, 3, 4]
+    assert in_cs(x, 0.4).tolist() == [1, 2]
+    assert in_cs(x, 0.5).tolist() == [1, 2, 4]
+    assert in_cs(x, 0.95).tolist() == [0, 1, 2, 3, 4, 5]
 
 
 def test_in_cs_takes_at_least_one_variant():

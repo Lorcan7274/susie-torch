@@ -46,9 +46,14 @@ def min_abs_corr(X, scale, pos, block_bytes=1 << 25):
     return low
 
 
-def credible_sets(alpha, V, X, scale, coverage, min_abs_corr_threshold=0.5):
-    """susie_get_cs with Xcorr given, dedup on and purity over all pairs: (effect, variants, purity) in susieR's order."""
+def credible_sets(alpha, V, X, scale, coverage, index=None, min_abs_corr_threshold=0.5):
+    """susie_get_cs with Xcorr given, dedup on and purity over all pairs: (effect, variants, purity) in susieR's order.
+
+    alpha holds only the variants a column has; index maps them to rows of X.
+    """
     sets = [in_cs(row, coverage) for row in alpha]
+    if index is not None:
+        sets = [index[s] for s in sets]
     seen, keep = set(), []
     for l, s in enumerate(sets):
         key = s.tobytes()

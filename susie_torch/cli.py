@@ -6,9 +6,8 @@ import warnings
 import numpy as np
 import torch
 
-from .fit import adjust_z, fit_suff_stat, pick_device
+from .fit import VERSIONS, fit_batch, pick_device, single
 from .ibss import FitError
-from .ldcheck import estimate_s
 from .rformat import format_r
 from .stages import Stages
 
@@ -65,6 +64,7 @@ def parser():
     ap.add_argument("--dtype", choices=["float64", "float32"], default="float64",
                     help="precision of the LD matrix and its products (default float64)")
     ap.add_argument("--threads", type=int, help="CPU threads for torch")
+    ap.add_argument("--susier", choices=VERSIONS, default=VERSIONS[0], help="susieR release to match (default 0.12.35)")
     return ap
 
 
@@ -73,22 +73,20 @@ def run(args):
     if args.threads:
         torch.set_num_threads(args.threads)
     device = pick_device(args.device)
-    dtype = getattr(torch, args.dtype)
     stages = Stages(device)
     with stages("load"):
         z = read_numbers(args.z_file)
         prior = None if args.prior_file == "none" else read_numbers(args.prior_file)
-        X = read_ld(args.ld_f32, z.size, device, dtype)
-    z = adjust_z(z, args.n)
-    s = None
-    if args.check_ld:
-        with stages("ld_check"):
-            s = estimate_s(torch.as_tensor(z, device=device), X)
+        X = read_ld(args.ld_f32, z.size, device, getattr(torch, args.dtype))
+    out = fit_batch(z, X, args.n, L=args.max_causal, prior_weights=None if prior is None else [prior],
+                    estimate_residual_variance=args.estimate_residual_variance, coverage=args.coverage,
+                    check_ld=args.check_ld, susier=args.susier, device=device, dtype=X.dtype)
+    out.stats.pop("load", None)
+    out.stats = {**stages.stats, **out.stats}
     with open(f"{args.out_prefix}.susie.lambda.txt", "w") as fh:
-        fh.write(("NA" if s is None else format_r(s, digits=7)) + "\n")
-    result = fit_suff_stat(z, X, args.n, args.max_causal, args.coverage, prior, args.estimate_residual_variance, stages)
+        fh.write(("NA" if not args.check_ld else format_r(float(out.s[0]), digits=7)) + "\n")
+    result = single(out, args.max_causal, args.check_ld, 100)
     write_results(args.out_prefix, result)
-    result.s = s
     return result
 
 

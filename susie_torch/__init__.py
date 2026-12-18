@@ -1,5 +1,5 @@
-from .fit import Result, fit
+from .fit import BatchResult, Result, fit, fit_batch
 from .ibss import FitError
 
-__all__ = ["FitError", "Result", "fit"]
+__all__ = ["BatchResult", "FitError", "Result", "fit", "fit_batch"]
 __version__ = "0.1.0"

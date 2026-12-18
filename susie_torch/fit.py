@@ -1,4 +1,5 @@
 import math
+import sys
 import warnings
 from dataclasses import dataclass, field
 
@@ -10,13 +11,14 @@ from .ldcheck import estimate_s
 from .sets import credible_sets, labels, pip, rsum
 from .stages import Stages
 
-SCALED_PRIOR_VARIANCE = 1e-4
-MAX_ITER = 100
+SQRT_EPS = math.sqrt(sys.float_info.epsilon)
+VERSIONS = ("0.12.35", "0.14.2")
+MASKED_NAN = "R has missing values among variants this column leaves out; remove them from R instead"
 
 
 @dataclass
 class Result:
-    """What susie_rss.R reports for one region, and the fit behind it."""
+    """One region's fit: what susie_rss.R reports, and the fit behind it."""
     pip: np.ndarray
     cs: np.ndarray
     converged: bool
@@ -34,6 +36,31 @@ class Result:
     stats: dict = field(default_factory=dict)
 
 
+@dataclass
+class BatchResult:
+    """G fits on one LD matrix: column g of each array, or entry g of each list, is column g's fit.
+
+    pip and cs are NaN for variants a column leaves out and for every variant of a column whose fit
+    stopped with error[g]; s is NaN where the LD check was off; alpha, mu and mu2 are L x p x G.
+    """
+    pip: np.ndarray
+    cs: np.ndarray
+    converged: np.ndarray
+    s: np.ndarray
+    error: list
+    sets: list
+    purity: list
+    effects: list
+    alpha: np.ndarray
+    mu: np.ndarray
+    mu2: np.ndarray
+    V: np.ndarray
+    sigma2: np.ndarray
+    elbo: list
+    niter: np.ndarray
+    stats: dict = field(default_factory=dict)
+
+
 def pick_device(device=None):
     return torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
 
@@ -41,10 +68,12 @@ def pick_device(device=None):
 def adjust_z(z, n):
     """susie_rss.R's z <- z * sqrt((n - 1) / (z^2 + n - 2))."""
     z = np.asarray(z, dtype=np.float64)
-    return z * np.sqrt((n - 1) / (z * z + n - 2))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return z * np.sqrt((n - 1) / (z * z + n - 2))
 
 
 def as_matrix(R, device, dtype):
+    """R on the device in dtype, copied only when it is not there already; R itself is never modified."""
     X = R if torch.is_tensor(R) else torch.from_numpy(np.asarray(R))
     if X.ndim != 2 or X.shape[0] != X.shape[1]:
         raise ValueError("R must be a square matrix")
@@ -55,66 +84,202 @@ def has_nan(X, rows=1024):
     return any(torch.isnan(X[i:i + rows]).any().item() for i in range(0, X.shape[0], rows))
 
 
-def fit_suff_stat(z, X, n, L, coverage, prior_weights, estimate_residual_variance, stages):
-    """susie_suff_stat as susie_rss.R calls it on z already adjusted, then its credible sets and PIPs."""
-    p = z.size
-    if n <= 1:
-        raise FitError("n must be greater than 1")
-    if X.shape[0] != p:
-        raise FitError(f"The dimension of XtX ({X.shape[0]} by {X.shape[1]}) does not agree with expected ({p} by {p})")
-    Xty = math.sqrt(n - 1) * z
-    if np.isinf(Xty).any():
-        raise FitError("Input Xty contains infinite values")
-    if has_nan(X):
-        raise FitError("Input XtX matrix contains NAs")
-    Xty[np.isnan(Xty)] = 0.0
+def nan_in_columns(X, present, rows=1024):
+    """Whether each column's own block of X holds a NaN."""
+    keep = present.to(X.dtype)
+    count = torch.zeros(present.shape[1], dtype=F64, device=X.device)
+    for i in range(0, X.shape[0], rows):
+        block = torch.isnan(X[i:i + rows]).to(X.dtype)
+        count += ((block @ keep) * keep[i:i + rows]).sum(0).to(F64)
+    return (count > 0).cpu().numpy()
+
+
+def per_column(x, G, name):
+    a = np.asarray(x)
+    if a.ndim == 0:
+        return np.full(G, a.item())
+    if a.shape != (G,):
+        raise ValueError(f"{name} must be one value or one per column")
+    return a
+
+
+def prior_columns(prior_weights, p, G):
     if prior_weights is None:
-        prior = np.full(p, 1.0 / p)
+        return [None] * G
+    if isinstance(prior_weights, (list, tuple)) and any(w is None or np.ndim(w) == 1 for w in prior_weights):
+        if len(prior_weights) != G:
+            raise ValueError("prior_weights must hold one entry per column")
+        out = [None if w is None else np.asarray(w, dtype=np.float64) for w in prior_weights]
     else:
-        prior = np.asarray(prior_weights, dtype=np.float64)
-        if np.all(prior == 0):
-            raise FitError("Prior weight should greater than 0 for at least one variable.")
-        prior = prior / rsum(prior)
-        if prior.size != p:
-            raise FitError("Prior weights must have length p")
-    var_y = (n - 1) / (n - 1)
-    with stages("fit"):
-        out = ibss(X, n - 1, torch.as_tensor(Xty, dtype=F64, device=X.device), n - 1, n, L,
-                   torch.as_tensor(prior, dtype=F64, device=X.device), SCALED_PRIOR_VARIANCE * var_y, var_y,
-                   estimate_residual_variance, max_iter=MAX_ITER)
-        alpha = out["alpha"].cpu().numpy()
-        sets = credible_sets(alpha, out["V"], X, n - 1, coverage)
-        pips = pip(alpha, out["V"])
-    if not out["converged"]:
-        warnings.warn(f"IBSS algorithm did not converge in {MAX_ITER} iterations!", stacklevel=2)
-    return Result(pip=pips, cs=labels(sets, p), converged=out["converged"], s=None,
-                  sets=[s for _, s, _ in sets], purity=[q for _, _, q in sets], effects=[l for l, _, _ in sets],
-                  alpha=alpha, mu=out["mu"].cpu().numpy(), mu2=out["mu2"].cpu().numpy(), V=np.array(out["V"]),
-                  sigma2=out["sigma2"], elbo=out["elbo"], niter=out["niter"], stats=stages.stats)
+        a = np.asarray(prior_weights, dtype=np.float64)
+        out = [a] * G if a.ndim == 1 else [a[:, g] for g in range(G)] if a.shape == (p, G) else None
+        if out is None:
+            raise ValueError("prior_weights must be a vector of length p or a p x G matrix")
+    if any(w is not None and w.shape != (p,) for w in out):
+        raise ValueError("Prior weights must have length p")
+    return out
 
 
-def fit(z, R, n, L=10, coverage=0.95, prior_weights=None, estimate_residual_variance=False, check_ld=True,
-        device=None, dtype=torch.float64):
-    """Fine-map one region as gwas2atlas's susie_rss.R does, on the GPU if there is one.
+def mask_columns(mask, p, G):
+    if mask is None:
+        return None
+    m = np.asarray(mask, dtype=bool)
+    if m.ndim == 1:
+        m = np.repeat(m[:, None], G, axis=1)
+    if m.shape != (p, G):
+        raise ValueError("mask must have length p or be p x G")
+    return None if m.all() else m
 
-    z: Z-scores (length m); R: m x m LD correlation matrix, numpy or torch, never modified;
-    n: GWAS sample size; L: most causal effects; prior_weights: optional, normalised here.
-    Raises FitError where susieR would stop with an error.
+
+def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, estimate_residual_variance=False,
+              coverage=0.95, min_abs_corr=0.5, max_iter=100, tol=1e-3, check_ld=True, mask=None, susier="0.12.35",
+              device=None, dtype=torch.float64):
+    """Fine-map G regions that share one LD matrix, each as gwas2atlas's susie_rss.R does.
+
+    Z: p x G Z-scores; R: p x p LD correlations, numpy or torch, never modified; n, L, coverage,
+    estimate_residual_variance and check_ld: one value or one per column; prior_weights: None, one
+    vector, a p x G matrix or a list of G vectors or Nones; mask: p x G (or length p) booleans, False
+    where a column lacks a variant, which is then fitted as if it were not in R at all. susier picks
+    the release to match: "0.12.35" or "0.14.2", which weighs priors as log(weight + sqrt(eps)).
+    A column on which susieR would stop gets its message in error and NaN results; nothing is raised.
     """
+    if susier not in VERSIONS:
+        raise ValueError(f"susier must be one of {', '.join(VERSIONS)}")
     device = pick_device(device)
     stages = Stages(device)
-    n = float(n)
-    z = adjust_z(z, n)
+    Z = np.asarray(Z, dtype=np.float64)
+    Z = Z[:, None] if Z.ndim == 1 else Z
+    p, G = Z.shape
+    n = per_column(n, G, "n").astype(np.float64)
+    L = per_column(L, G, "L").astype(int)
+    coverage = per_column(coverage, G, "coverage").astype(np.float64)
+    erv = per_column(estimate_residual_variance, G, "estimate_residual_variance").astype(bool)
+    check_ld = per_column(check_ld, G, "check_ld").astype(bool)
+    priors = prior_columns(prior_weights, p, G)
+    present = mask_columns(mask, p, G)
+    keep = np.ones((p, G), dtype=bool) if present is None else present
+
     with stages("load"):
         X = as_matrix(R, device, dtype)
-    s = None
-    if check_ld:
+        if X.shape[0] != p:
+            raise ValueError(f"R is {X.shape[0]} x {X.shape[1]} but Z has {p} rows")
+    Z = adjust_z(Z, n[None, :])
+    s = np.full(G, math.nan)
+    if check_ld.any():
         with stages("ld_check"):
-            s = estimate_s(torch.as_tensor(z, device=device), X)
-    try:
-        result = fit_suff_stat(z, X, n, L, coverage, prior_weights, estimate_residual_variance, stages)
-    except FitError as e:
-        e.s = s
-        raise
+            cols = np.flatnonzero(check_ld)
+            s[cols] = estimate_s(torch.as_tensor(Z[:, cols], device=device), X,
+                                 None if present is None else present[:, cols])
+
+    with stages("fit"):
+        error = [None] * G
+        with np.errstate(invalid="ignore"):
+            Xty = np.sqrt(n - 1)[None, :] * Z
+        nan = has_nan(X)
+        if nan:
+            own_nan = np.ones(G, dtype=bool) if present is None else \
+                nan_in_columns(X, torch.as_tensor(present, device=device))
+        prior = np.zeros((p, G))
+        for g in range(G):
+            here = keep[:, g]
+            if not here.any():
+                error[g] = "The column has no variants"
+            elif n[g] <= 1:
+                error[g] = "n must be greater than 1"
+            elif np.isinf(Xty[here, g]).any():
+                error[g] = "Input Xty contains infinite values"
+            elif nan and own_nan[g]:
+                error[g] = "Input XtX matrix contains NAs"
+            elif nan:
+                error[g] = MASKED_NAN
+            elif priors[g] is None:
+                prior[here, g] = 1.0 / here.sum()
+            elif np.all(priors[g][here] == 0):
+                error[g] = "Prior weight should greater than 0 for at least one variable."
+            else:
+                prior[here, g] = priors[g][here] / rsum(priors[g][here])
+        Xty[~keep | np.isnan(Xty)] = 0.0
+        ok = np.flatnonzero([e is None for e in error])
+        Lg = np.minimum(L, keep.sum(0))
+        out = None
+        if ok.size:
+            kw = {"dtype": F64, "device": device}
+            sub = None if present is None else torch.as_tensor(present[:, ok], device=device)
+            weights = torch.as_tensor(prior[:, ok], **kw)
+            logprior = None
+            if susier == "0.14.2":
+                weights, logprior = None, torch.log(weights + SQRT_EPS)
+            var_y = (n[ok] - 1) / (n[ok] - 1)
+            out = ibss(X, n[ok] - 1, torch.as_tensor(Xty[:, ok], **kw), n[ok] - 1, n[ok], Lg[ok], weights, logprior,
+                       sub, var_y, scaled_prior_variance * var_y, erv[ok], np.ones(ok.size, dtype=bool),
+                       max_iter=max_iter, tol=tol)
+            for j, g in enumerate(ok):
+                error[g] = out["error"][j]
+        result = collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, int(L.max()), p, G)
     result.s = s
+    result.stats = stages.stats
     return result
+
+
+def collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, Lmax, p, G):
+    """Every column's PIPs and credible sets, in a BatchResult; NaN where a variant or a fit is missing."""
+    nan = math.nan
+    res = BatchResult(pip=np.full((p, G), nan), cs=np.full((p, G), nan), converged=np.zeros(G, dtype=bool),
+                      s=None, error=error, sets=[[] for _ in range(G)], purity=[[] for _ in range(G)],
+                      effects=[[] for _ in range(G)], alpha=np.full((Lmax, p, G), nan), mu=np.full((Lmax, p, G), nan),
+                      mu2=np.full((Lmax, p, G), nan), V=np.full((Lmax, G), nan), sigma2=np.full(G, nan),
+                      elbo=[[] for _ in range(G)], niter=np.zeros(G, dtype=int))
+    if out is None:
+        return res
+    alpha, mu, mu2 = (out[k].cpu().numpy() for k in ("alpha", "mu", "mu2"))
+    for j, g in enumerate(ok):
+        res.niter[g], res.elbo[g] = out["niter"][j], out["elbo"][j]
+        if error[g] is not None:
+            continue
+        idx, Lj = np.flatnonzero(keep[:, g]), Lg[g]
+        a, V = alpha[:Lj, idx, j], out["V"][:Lj, j]
+        sets = credible_sets(a, V, X, n[g] - 1, coverage[g], index=idx, min_abs_corr_threshold=min_abs_corr)
+        res.pip[idx, g] = pip(a, V)
+        res.cs[:, g] = labels(sets, p)
+        res.converged[g], res.sigma2[g] = out["converged"][j], out["sigma2"][j]
+        res.sets[g], res.purity[g], res.effects[g] = [v for _, v, _ in sets], [q for _, _, q in sets], \
+            [l for l, _, _ in sets]
+        res.V[:Lj, g] = V
+        for full, part in ((res.alpha, alpha), (res.mu, mu), (res.mu2, mu2)):
+            full[:Lj, idx, g] = part[:Lj, idx, j]
+    return res
+
+
+def fit(z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, estimate_residual_variance=False,
+        coverage=0.95, min_abs_corr=0.5, max_iter=100, tol=1e-3, check_ld=True, susier="0.12.35", device=None,
+        dtype=torch.float64):
+    """Fine-map one region as gwas2atlas's susie_rss.R does: susie_rss(z, R, n) with its settings.
+
+    z: Z-scores (length p); R: p x p LD correlations, numpy or torch, never modified; n: GWAS sample size.
+    The defaults are the script's; susieR's own scaled_prior_variance is 0.2 and its purity check samples
+    100 variants. Raises FitError where susieR stops with an error, and warns where it warns that IBSS
+    did not converge. fit_batch is this for many regions at once.
+    """
+    z = np.asarray(z, dtype=np.float64).ravel()
+    out = fit_batch(z[:, None], R, n, L=L, scaled_prior_variance=scaled_prior_variance,
+                    prior_weights=None if prior_weights is None else [prior_weights],
+                    estimate_residual_variance=estimate_residual_variance, coverage=coverage,
+                    min_abs_corr=min_abs_corr, max_iter=max_iter, tol=tol, check_ld=check_ld, susier=susier,
+                    device=device, dtype=dtype)
+    return single(out, L, check_ld, max_iter)
+
+
+def single(out, L, check_ld, max_iter):
+    """The one column of a fit_batch result as a Result, raising or warning as susieR would."""
+    s = float(out.s[0]) if check_ld else None
+    if out.error[0] is not None:
+        e = FitError(out.error[0])
+        e.s = s
+        raise e
+    if not out.converged[0]:
+        warnings.warn(f"IBSS algorithm did not converge in {max_iter} iterations!", stacklevel=3)
+    Lj = min(L, out.pip.shape[0])
+    return Result(pip=out.pip[:, 0], cs=out.cs[:, 0], converged=bool(out.converged[0]), s=s, sets=out.sets[0],
+                  purity=out.purity[0], effects=out.effects[0], alpha=out.alpha[:Lj, :, 0], mu=out.mu[:Lj, :, 0],
+                  mu2=out.mu2[:Lj, :, 0], V=out.V[:Lj, 0], sigma2=float(out.sigma2[0]), elbo=out.elbo[0],
+                  niter=int(out.niter[0]), stats=out.stats)
