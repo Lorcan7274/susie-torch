@@ -79,7 +79,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("action", choices=["reference", "compare"])
     ap.add_argument("--work", required=True, help="scratch directory for the input files")
-    ap.add_argument("--ref", default=str(HERE / "reference" / "sim"), help="where susieR's outputs are kept")
+    ap.add_argument("--ref", default=str(HERE / "reference" / "sim-refblas"), help="where susieR's outputs are kept")
     ap.add_argument("--rscript", default="Rscript")
     ap.add_argument("--script", help="gwas2atlas/susie_rss.R")
     ap.add_argument("--jobs", type=int, default=4)

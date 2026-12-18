@@ -208,7 +208,7 @@ def main():
     ap.add_argument("--cache", help="where UK Biobank blocks are kept (default: --work)")
     ap.add_argument("--gwas2atlas", default=os.environ.get("GWAS2ATLAS", str(HERE.parents[1] / "gwas2atlas")),
                     help="a gwas2atlas checkout, for its UK Biobank loader")
-    ap.add_argument("--ref", default=str(HERE / "reference" / "batch"))
+    ap.add_argument("--ref", default=str(HERE / "reference" / "batch-openblas"))
     ap.add_argument("--rscript", default="Rscript")
     ap.add_argument("--script", default=str(HERE / "susie_rss.R"))
     ap.add_argument("--threads", type=int, default=1, help="BLAS threads for R")
