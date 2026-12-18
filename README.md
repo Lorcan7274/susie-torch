@@ -45,6 +45,8 @@ out.pip[:, g], out.cs[:, g], out.converged[g], out.s[g], out.error[g]
 
 Every effect update multiplies `R` once by the current effects of all G columns. The LD check needs an eigendecomposition per distinct mask, of that mask's submatrix; columns that share a mask share one.
 
+`ld_check_mode="approx"` speeds up the LD check for columns that mask few variants, at the cost of a small error in `s`. It decomposes the full `R` once and computes each masked column's `s` from that decomposition. `susie_rss.R` sets the negative eigenvalues of the column's own submatrix to zero; the approximation sets those of the full `R` to zero and then takes the submatrix. The two agree when `R` is positive definite. UK Biobank LD is not, and there `s` moved by up to 1.8e-4. The fit never uses `s`, so PIPs and credible sets do not change. gwas2atlas compares `s` with `max_ld_mismatch`, 0.2 by default, so the error matters only within about 2e-4 of that limit. On 4 CPU threads it was faster than the exact check up to 10% masked and slower at 30%; the Benchmarks section has the times.
+
 ### Command line
 
 ```bash
@@ -90,10 +92,13 @@ Every comparison ran gwas2atlas's `susie_rss.R` (copied unchanged to `validation
 | Simulated regions, susieR 0.14.2 with `susier="0.14.2"` | 143 | 1.2e-8 | 138 of 138 | 138 of 138 | 5.4e-8 | 5 of 5 |
 | Masked columns fitted together on simulated LD, against susieR 0.12.35 on each column's submatrix | 50 | 1.8e-8 | 50 of 50 | 50 of 50 | 1e-16 | none stopped |
 | Masked columns fitted together on UK Biobank LD of 2,000 to 16,000 variants, same comparison | 20 | 1.6e-9 | 20 of 20 | 20 of 20 | 5e-12 | none stopped |
+| The same 70 masked columns with `ld_check_mode="approx"` | 70 | 1.8e-8 | 70 of 70 | 70 of 70 | 7.9e-5 | none stopped |
 
 The simulated regions (`validation/simulate.py`) hold 8 to 2,000 variants, 0 to 8 causal variants and L from 1 to 20, with and without prior weights, residual-variance estimation and the LD check. Some have groups of perfectly correlated variants or flipped alleles. Seven more cover the error paths: two LD matrices no genotypes could give, all-zero prior weights, n = 1, two sets of missing Z-scores and a missing LD value; susieR stops on five of them. Each batch mixes masks hiding 0 to 30% of variants with per-column sample sizes, L, priors and settings. The UK Biobank blocks come from the Broad's UKBB LD windows through gwas2atlas's `align_to_ukb`; their Z-scores were drawn from the LD.
 
 `s` differences include the rounding of susieR's 7-digit output. PIP differences of 1e-8 come from the Brent search for each effect's prior variance, which susieR runs through `optim` and susie-torch copies: it stops within sqrt(machine epsilon) of the optimum, so rounding differences between BLAS libraries move where it stops. For the same reason, fitting a column in a batch rather than alone changes its PIPs by up to 1.4e-8. `fit(z, R, n)` is `fit_batch` with one column.
+
+With `ld_check_mode="approx"`, `s` matched susieR to rounding on the simulated LD. It missed the 1e-6 criterion on all five UK Biobank columns that both mask variants and run the LD check, by 5.8e-5 to 7.9e-5; everything else matched.
 
 In float32 the largest differences were 1.5e-6 for PIPs and 8.9e-7 for `s` over the 143 simulated regions, and 1.2e-7 and 8.9e-7 over the 70 masked columns. Every credible set, converged flag and error matched. One simulated region exceeded the 1e-6 PIP criterion.
 
@@ -128,9 +133,34 @@ Each run fitted one region on a UK Biobank block, with n = 200,000, L = 10 and t
 
 The fit takes as many IBSS iterations as the region needs, so its time does not grow evenly with size; every program fitted the same regions. susie-torch reaches its peak during the LD check, when it holds R in float64, its eigenvectors and LAPACK's workspace; at 16,000 variants its fit used 2.5 GiB.
 
-In a batch, the LD check needs one eigendecomposition per distinct mask. On 4 CPU threads, with 5% of variants masked, that took 24.6 s per column at 8,000 variants and 141.6 s at 16,000. `bench/ld_schur.py` measures an approximation that shares one eigendecomposition across masks; susie-torch does not use it.
+In a batch, the exact LD check needs one eigendecomposition per distinct mask. `ld_check_mode="approx"` needs one for the whole batch, which unmasked columns need anyway, and then only the search for `s` in each masked column. `bench/ld_schur.py` timed both on one column per block, on 4 CPU threads, with 1% to 30% of variants masked. Each row gives the longest time and largest error of three runs, with 0%, 0.5% and 2% of Z-score signs flipped to create mismatch.
 
-No GPU was available here, so the table has no GPU rows. `bench/submit_h200.sh` finds the H200 partition and GPU type with `sinfo` and submits `bench/h200.sbatch`. That job runs the tests and every validation on the GPU, then fits batches of 1, 8, 64 and 256 regions at each block size (with a mask per column for batches of up to 8) and records seconds, peak GPU memory and fits per second. `python bench/bench.py table` prints the results as a table.
+| Variants | Masked | Exact, per column (s) | Approximate, per column (s) | Shared eigendecomposition, once (s) | Largest `s` difference |
+|---:|---:|---:|---:|---:|---:|
+| 2,000 | 1% | 0.5 | 0.01 | 0.3 | 1.2e-06 |
+| 2,000 | 5% | 0.4 | 0.03 | 0.3 | 5.5e-06 |
+| 2,000 | 10% | 0.3 | 0.10 | 0.3 | 3.5e-05 |
+| 2,000 | 30% | 0.2 | 0.39 | 0.3 | 1.8e-04 |
+| 4,000 | 1% | 2.7 | 0.03 | 2.9 | 2.3e-06 |
+| 4,000 | 5% | 2.6 | 0.14 | 2.9 | 5.0e-05 |
+| 4,000 | 10% | 2.1 | 0.32 | 2.9 | 2.0e-05 |
+| 4,000 | 30% | 1.1 | 2.55 | 2.9 | 6.6e-05 |
+| 8,000 | 1% | 24.0 | 0.06 | 23.4 | 2.8e-06 |
+| 8,000 | 5% | 19.4 | 0.70 | 23.4 | 1.3e-05 |
+| 8,000 | 10% | 16.2 | 2.37 | 23.4 | 2.3e-05 |
+| 8,000 | 30% | 7.4 | 15.23 | 23.4 | 8.0e-05 |
+| 12,000 | 1% | 72.4 | 0.13 | 69.1 | 3.4e-06 |
+| 12,000 | 5% | 62.6 | 2.02 | 69.1 | 4.6e-05 |
+| 12,000 | 10% | 58.0 | 8.69 | 69.1 | 2.5e-05 |
+| 12,000 | 30% | 32.7 | 54.93 | 69.1 | 7.0e-05 |
+| 16,000 | 1% | 152.9 | 0.22 | 175.4 | 2.2e-06 |
+| 16,000 | 5% | 140.2 | 4.30 | 175.4 | 1.8e-05 |
+| 16,000 | 10% | 116.2 | 12.75 | 175.4 | 2.6e-05 |
+| 16,000 | 30% | 56.9 | 98.72 | 175.4 | 7.0e-05 |
+
+The approximate search's cost grows with the square of a column's masked variants. Up to 10% masked, it was faster than the exact check; at 30%, slower. Its error did not shrink as blocks grew. With no signs flipped, every Z-score came from the positive eigenvalues of the full matrix, which the approximation uses: it put `s` within 1.2e-8 of 0, while the exact check gave up to 7.4e-5.
+
+No GPU was available here, so the tables have no GPU rows. `bench/submit_h200.sh` finds the H200 partition and GPU type with `sinfo` and submits `bench/h200.sbatch`. That job runs the tests and every validation on the GPU, then fits batches of 1, 8, 64 and 256 regions at each block size (with a mask per column for batches of up to 8, in both LD check modes) and records seconds, peak GPU memory and fits per second. `python bench/bench.py table` prints the results as a table.
 
 ```bash
 GWAS2ATLAS=$HOME/gwas2atlas PYTHON=$HOME/envs/susie/bin/python bench/submit_h200.sh

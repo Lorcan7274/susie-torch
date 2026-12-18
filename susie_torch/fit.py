@@ -138,8 +138,8 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
     where a column lacks a variant, which is then fitted as if it were not in R at all. susier picks
     the release to match: "0.12.35" or "0.14.2", which weighs priors as log(weight + sqrt(eps)).
     ld_check_mode "exact" computes a masked column's s from its own submatrix, as susie_rss.R would;
-    "approx" computes it from one eigendecomposition of the full R shared by all columns, which is faster
-    but can move s by about 1e-5 where R is not positive definite. It changes s only, never the fit.
+    "approx" computes it from one eigendecomposition of the full R shared by all columns. That is the same
+    where R is positive definite, and moved s by up to 2e-4 on UK Biobank LD, which is not; it changes s only.
     A column on which susieR would stop gets its message in error and NaN results; nothing is raised.
     """
     if susier not in VERSIONS:
