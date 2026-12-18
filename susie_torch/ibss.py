@@ -7,6 +7,7 @@ from .brent import fmin_batch
 
 LN_SQRT_2PI = 0.918938533204672741780329736406
 F64 = torch.float64
+NEGATIVE_SIGMA2 = "Estimating residual variance failed: the estimated value is negative"
 PRIOR_TOO_LARGE = ("The estimated prior variance is unreasonably large.\n"
                    "\t     This is usually caused by mismatch between the summary statistics and the LD matrix.\n"
                    "             Please check the input.")
@@ -199,7 +200,7 @@ def ibss(X, scale, Xty, yty, n, L, prior, logprior, present, var_y, V0, erv, act
                 if erv[g]:
                     estimate = (1 / n[g]) * er2[j]
                     if estimate < 0:
-                        error[g], active[g] = "Estimating residual variance failed: the estimated value is negative", False
+                        error[g], active[g] = NEGATIVE_SIGMA2, False
                     else:
                         sigma2[g] = estimate
 

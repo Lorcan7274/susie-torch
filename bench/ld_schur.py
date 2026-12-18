@@ -80,7 +80,8 @@ def main():
         shared = time.perf_counter() - start
         rng = np.random.default_rng(size)
         z0 = z
-        for flip, share in [(f, m) for f in map(float, args.flips.split(",")) for m in map(float, args.missing.split(","))]:
+        flips, missing = (list(map(float, x.split(","))) for x in (args.flips, args.missing))
+        for flip, share in [(f, m) for f in flips for m in missing]:
             z = z0.copy()
             z[rng.choice(size, int(round(flip * size)), replace=False)] *= -1
             keep = np.ones(size, dtype=bool)
@@ -91,7 +92,8 @@ def main():
             start = time.perf_counter()
             approx = approx_s(lam, V, z, keep)
             t_approx = time.perf_counter() - start
-            row = {"p": size, "flipped": flip, "missing": share, "s_exact": exact, "s_approx": approx, "abs_diff": abs(exact - approx),
+            row = {"p": size, "flipped": flip, "missing": share, "s_exact": exact, "s_approx": approx,
+                   "abs_diff": abs(exact - approx),
                    "rel_diff": abs(exact - approx) / exact if exact else math.nan, "exact_seconds": t_exact,
                    "approx_seconds": t_approx, "shared_eigh_seconds": shared,
                    "min_eigenvalue": float(torch.linalg.eigvalsh(X)[0]) if size <= 4000 else None}

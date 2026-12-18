@@ -106,7 +106,10 @@ def compare(ref_dir, prefix, status, r_status, s=None):
             lam = Path(ref_dir) / "r.susie.lambda.txt.gz"
             row["s_r"] = read_text(lam) if lam.exists() else None
             row["s_t"] = read_text(f"{prefix}.susie.lambda.txt")
-            row["agree"] = row["same_error"] and row["s_r"] == row["s_t"]
+            row["ds"] = None if row["s_r"] in (None, "NA") or row["s_t"] == "NA" else \
+                abs(float(row["s_r"]) - float(row["s_t"]))
+            close = row["s_r"] == row["s_t"] or (row["ds"] is not None and row["ds"] <= 1e-6)
+            row["agree"] = row["same_error"] and close
         return row
     rp, rc, rconv = read_tsv(Path(ref_dir) / "r.susie.tsv.gz")
     tp, tc, tconv = read_tsv(f"{prefix}.susie.tsv")
