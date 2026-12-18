@@ -1,9 +1,7 @@
 """The LD check of a column that lacks some variants: exact, from an eigendecomposition of its own submatrix as
-susie_rss.R does it, against an approximation from one eigendecomposition of the full matrix shared by every column.
-
-With S(s) = (1 - s) R+ + s I for the full matrix's R+ (eigenvalues below 1e-8 set to 0), present variants O and
-missing M: log|S_OO| = log|S| + log|(S^-1)_MM| and z' S_OO^-1 z = z' (S^-1)_OO z - b' ((S^-1)_MM)^-1 b, with
-b = (S^-1)_MO z. Both are exact for S_OO; the approximation is in using the submatrix of R+ in place of (R_OO)+.
+susie_rss.R does it, against fit_batch's ld_check_mode="approx", from one eigendecomposition of the full matrix
+shared by every column (susie_torch.ldcheck.shared_mismatch). Times the shared eigendecomposition apart from the
+per-column search, which is all a column adds once that decomposition exists.
 """
 import argparse
 import json
@@ -20,38 +18,10 @@ sys.path.insert(0, str(ROOT / "validation"))
 
 import batch  # noqa: E402
 
-from susie_torch.brent import fmin_batch  # noqa: E402
 from susie_torch.fit import adjust_z  # noqa: E402
-from susie_torch.ldcheck import estimate_s  # noqa: E402
+from susie_torch.ldcheck import eigen, estimate_s, shared_mismatch  # noqa: E402
 
 F64 = torch.float64
-
-
-def full_eigen(X):
-    lam, V = torch.linalg.eigh(X.to(F64))
-    return torch.where(lam < 1e-8, 0.0, lam), V
-
-
-def approx_s(lam, V, z, keep):
-    """s for one column from the full matrix's eigendecomposition, by the same Brent search as the exact one."""
-    miss = torch.as_tensor(np.flatnonzero(~keep), device=V.device)
-    zt = torch.as_tensor(np.where(keep, z, 0.0), dtype=F64, device=V.device)
-    w = V.mT @ zt
-    VM = V.index_select(0, miss)
-
-    def nll(s, idx):
-        out = []
-        for x in s:
-            d = 1.0 / ((1 - x) * lam + x)
-            P = (VM * d) @ VM.mT
-            b = VM @ (d * w)
-            C = torch.linalg.cholesky(P)
-            logdet = torch.log((1 - x) * lam + x).sum() + 2 * torch.log(C.diagonal()).sum()
-            quad = (w * w * d).sum() - (b * torch.cholesky_solve(b[:, None], C)[:, 0]).sum()
-            out.append((0.5 * logdet + 0.5 * quad).item())
-        return np.array(out)
-
-    return float(fmin_batch(nll, 0.0, 1.0, 1)[0])
 
 
 def main():
@@ -76,7 +46,7 @@ def main():
         with np.load(ROOT / "validation" / "reference" / "batch-openblas" / name / "inputs.npz") as f:
             z = adjust_z(f["Z"][:, 0], batch.UKBB[0][2])
         start = time.perf_counter()
-        lam, V = full_eigen(X)
+        lam, V = eigen(X)
         shared = time.perf_counter() - start
         rng = np.random.default_rng(size)
         z0 = z
@@ -90,7 +60,7 @@ def main():
             exact = float(estimate_s(torch.as_tensor(z[:, None], device=device), X, keep[:, None])[0])
             t_exact = time.perf_counter() - start
             start = time.perf_counter()
-            approx = approx_s(lam, V, z, keep)
+            approx = float(shared_mismatch(lam, V, torch.as_tensor(z[:, None], device=device), keep)[0])
             t_approx = time.perf_counter() - start
             row = {"p": size, "flipped": flip, "missing": share, "s_exact": exact, "s_approx": approx,
                    "abs_diff": abs(exact - approx),

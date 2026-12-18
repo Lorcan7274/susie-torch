@@ -29,6 +29,8 @@ for dtype in float64 float32; do
   "$PYTHON" -m validation.batch compare --work "$WORK/batch" --cache "$WORK/ukbb" --gwas2atlas "$GWAS2ATLAS" \
     --device cuda --dtype $dtype --out "$OUT/batch-cuda-$dtype.jsonl" | tail -3 | tee "$OUT/batch-cuda-$dtype.txt"
 done
+"$PYTHON" -m validation.batch compare --work "$WORK/batch" --cache "$WORK/ukbb" --gwas2atlas "$GWAS2ATLAS" \
+  --device cuda --ld-check-mode approx --out "$OUT/batch-cuda-approx.jsonl" | tail -3 | tee "$OUT/batch-cuda-approx.txt"
 
 "$PYTHON" bench/bench.py gpu --work "$WORK/bench" --cache "$WORK/ukbb" --gwas2atlas "$GWAS2ATLAS" \
   --out "$OUT/bench-gpu.jsonl"

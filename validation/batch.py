@@ -146,7 +146,8 @@ def compare(args):
         settings = meta["settings"]
         get = lambda k: np.array([c[k] for c in settings])  # noqa: E731
         out = fit_batch(Z, ld, get("n"), L=get("L"), estimate_residual_variance=get("erv"), coverage=get("coverage"),
-                        check_ld=get("check_ld"), mask=mask, susier=args.susier, device=args.device,
+                        check_ld=get("check_ld"), mask=mask, susier=args.susier, ld_check_mode=args.ld_check_mode,
+                        device=args.device,
                         dtype=getattr(torch, args.dtype),
                         prior_weights=[None if c["prior"] is None else prior[:, g] for g, c in enumerate(settings)])
         for g, c in enumerate(settings):
@@ -215,6 +216,7 @@ def main():
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--dtype", default="float64")
     ap.add_argument("--susier", default="0.12.35")
+    ap.add_argument("--ld-check-mode", default="exact", choices=["exact", "approx"])
     ap.add_argument("--torch-threads", type=int)
     ap.add_argument("--only", help="comma-separated set names")
     ap.add_argument("--out", help="write one JSON row per column here")

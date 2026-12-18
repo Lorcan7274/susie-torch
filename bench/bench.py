@@ -98,7 +98,7 @@ def gpu(args):
         load = time.perf_counter() - load
         Z = draw(X, z0, max(map(int, args.batches.split(","))), size)
         for G in map(int, args.batches.split(",")):
-            for masked in (False, True):
+            for masked, mode in ((False, "exact"), (True, "exact"), (True, "approx")):
                 if masked and G > args.max_masked:
                     continue
                 mask = None
@@ -107,10 +107,11 @@ def gpu(args):
                     mask = rng.uniform(size=(size, G)) > 0.05
                 torch.cuda.empty_cache()
                 start = time.perf_counter()
-                out = fit_batch(Z[:, :G], X, N, mask=mask, device=device)
+                out = fit_batch(Z[:, :G], X, N, mask=mask, ld_check_mode=mode, device=device)
                 seconds = time.perf_counter() - start
                 emit({"engine": "torch", "device": torch.cuda.get_device_name(device), "p": size, "G": G,
-                      "masks": "own per column" if masked else "none", "load_seconds": load, "seconds": seconds,
+                      "masks": "own per column" if masked else "none", "ld_check": mode, "load_seconds": load,
+                      "seconds": seconds,
                       "fits_per_second": G / seconds, "stages": out.stats,
                       "peak_device_gib": max(s.get("peak_device_gib", 0) for s in out.stats.values()),
                       "converged": int(out.converged.sum()), "errors": sum(e is not None for e in out.error)},
@@ -139,11 +140,13 @@ def table(args):
                   f"{st['fit']['seconds']:.2f} | {total:.2f} | {r['peak_host_gib']:.2f} |")
     gpu_rows = [r for r in rows if r["device"] != "cpu"]
     if gpu_rows:
-        print("\n| Variants | Batch | Masks | LD check (s) | Fit (s) | Fits per second | Peak GPU memory (GiB) |")
-        print("|---:|---:|---|---:|---:|---:|---:|")
-        for r in sorted(gpu_rows, key=lambda r: (r["p"], r["G"], r["masks"])):
+        print("\n| Variants | Batch | Masks | LD check | LD check (s) | Fit (s) | Fits per second | "
+              "Peak GPU memory (GiB) |")
+        print("|---:|---:|---|---|---:|---:|---:|---:|")
+        for r in sorted(gpu_rows, key=lambda r: (r["p"], r["G"], r["masks"], r.get("ld_check", "exact"))):
             st = r["stages"]
-            print(f"| {r['p']:,} | {r['G']} | {r['masks']} | {st['ld_check']['seconds']:.2f} | "
+            print(f"| {r['p']:,} | {r['G']} | {r['masks']} | {r.get('ld_check', 'exact')} | "
+                  f"{st['ld_check']['seconds']:.2f} | "
                   f"{st['fit']['seconds']:.2f} | {r['fits_per_second']:.2f} | {r['peak_device_gib']:.2f} |")
 
 
