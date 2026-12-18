@@ -1,0 +1,9 @@
+{
+ "returncode": 0,
+ "seconds": 4.420820055000036,
+ "stderr": "Warning message:\nIn susie_suff_stat(XtX = X, Xty = sqrt(n - 1) * z, yty = n - 1,  :\n  IBSS algorithm did not converge in 100 iterations!\n                  Please check consistency between summary statistics and LD matrix.\n                  See https://stephenslab.github.io/susieR/articles/susierss_diagnostic.html\n",
+ "inputs": {
+  "z.txt": "8ce5cd2536c24d0e32953b309829dbc70261e36d926b0baad278581206a87435",
+  "ld.f32": "8d786d302f44f7cfb3854ff0d24e79b2f7af6690100655a8e6eb5a8ba5461762"
+ }
+}
