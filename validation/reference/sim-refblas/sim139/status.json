@@ -1,0 +1,9 @@
+{
+ "returncode": 1,
+ "seconds": 1.6410977989999083,
+ "stderr": "Error in susie_suff_stat(XtX = X, Xty = sqrt(n - 1) * z, yty = n - 1,  : \n  n must be greater than 1\nExecution halted\n",
+ "inputs": {
+  "z.txt": "3acbed73be5560ec6aeb6ea0004911ebed56f2a2f1e2f03473a3ace984dcca66",
+  "ld.f32": "88bcb3fb774dc11a11e68c9e10bbb75951f8bf10a6ceaa8fbb4ddfe0217ecaa0"
+ }
+}

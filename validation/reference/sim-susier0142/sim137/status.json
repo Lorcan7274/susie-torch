@@ -1,0 +1,9 @@
+{
+ "returncode": 1,
+ "seconds": 2.476206899999852,
+ "stderr": "Error in susie_suff_stat(XtX = X, Xty = sqrt(n - 1) * z, yty = n - 1,  : \n  The estimated prior variance is unreasonably large.\n\t     This is usually caused by mismatch between the summary statistics and the LD matrix.\n             Please check the input.\nExecution halted\n",
+ "inputs": {
+  "z.txt": "f300e85b749ce402715c09c683cdad3c9bbfced1baebaa14dae890d24aa3aad9",
+  "ld.f32": "262fe783b2b8ad9dd2325cabd6221a5b85591a3d8d8c7e2b6e5440ee302c3171"
+ }
+}

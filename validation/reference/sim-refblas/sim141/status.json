@@ -1,0 +1,9 @@
+{
+ "returncode": 0,
+ "seconds": 1.6431363100000453,
+ "stderr": "WARNING: NA values in Xty are replaced with 0\n",
+ "inputs": {
+  "z.txt": "6f4e21372bff15a98c9681319a045df80e23690ff6752404eab2510be4012ea8",
+  "ld.f32": "b0d1d1413bce99601400f679372e56a137d078cb6c3ece32d3bd7d2b2c069af1"
+ }
+}

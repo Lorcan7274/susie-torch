@@ -1,0 +1,10 @@
+{
+ "returncode": 0,
+ "seconds": 1.7596006630001284,
+ "stderr": "",
+ "inputs": {
+  "z.txt": "8ecddeddfe62e1d925f083fa5361f861e44e16a8c2ebc1ea8282f30b9b96cea1",
+  "ld.f32": "b546945ff35c91be884ddc0a12b79a006efd690b9a5edf47ea01f6f1b5092618",
+  "prior.txt": "c3d5174085a5dd0594da45ff9efb71bc7e3750dc52ef1bd085bd0e2fe146cce9"
+ }
+}

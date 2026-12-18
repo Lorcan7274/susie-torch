@@ -1,0 +1,9 @@
+{
+ "returncode": 0,
+ "seconds": 2.2227350279999882,
+ "stderr": "There were 36 warnings (use warnings() to see them)\nWARNING: NA values in Xty are replaced with 0\n",
+ "inputs": {
+  "z.txt": "4eb8494e7f622f7305e5cc3a327e5ee53c290f89358e8fc63294e59e262fe59f",
+  "ld.f32": "4ff92b32af4caa0765e6e4cd816a65c7f27ef770111a4731e6ce5fa1d934fafd"
+ }
+}

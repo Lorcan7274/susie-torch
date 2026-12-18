@@ -1,0 +1,10 @@
+{
+ "returncode": 0,
+ "seconds": 3.7619462739999108,
+ "stderr": "HINT: For large R or large XtX, consider installing the Rfast package for better performance.\n",
+ "inputs": {
+  "z.txt": "dd33eecadb6c8277824c69901f2c1e8c0bad58f50013a806a482748c5a75c10f",
+  "ld.f32": "de42052f71651455b139f08b5171a4156630aeec9d04192507950a751ee26fcf",
+  "prior.txt": "8ea9a5ac954d7aafbd54ace8c04fac0a54ceb16d3c2d4f31ed46b86e7cc383e4"
+ }
+}

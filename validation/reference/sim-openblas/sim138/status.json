@@ -1,0 +1,10 @@
+{
+ "returncode": 1,
+ "seconds": 1.8414986669999962,
+ "stderr": "Error in if (all(prior_weights == 0)) { : \n  missing value where TRUE/FALSE needed\nCalls: susie_suff_stat -> init_setup\nExecution halted\n",
+ "inputs": {
+  "z.txt": "a7468da3ad835914758f379d916ed382bfbe3f3c967be177e6c3c71073953c04",
+  "ld.f32": "5910dc99bb59b41c0c1c244dc6d3ac6dd1093601e0e98df0be5b3a9ac4f8d74f",
+  "prior.txt": "156628e1772b0adcf33c4af8e1db155cc023296186e72f95b8396e7e41ba0511"
+ }
+}

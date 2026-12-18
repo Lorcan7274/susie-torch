@@ -1,0 +1,9 @@
+{
+ "returncode": 1,
+ "seconds": 1.5193433370000093,
+ "stderr": "Error in susie_suff_stat(XtX = X, Xty = sqrt(n - 1) * z, yty = n - 1,  : \n  Input XtX matrix contains NAs\nExecution halted\n",
+ "inputs": {
+  "z.txt": "b3cbad3a316ad71039fd1ba85eb6782721e1dfa78ac81893f4c8321421b79d18",
+  "ld.f32": "c4b1d236fc695669e3381bf255df837c14b7f47c6375c1fa4056d34685518010"
+ }
+}
