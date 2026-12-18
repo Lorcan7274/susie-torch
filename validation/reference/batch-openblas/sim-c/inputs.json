@@ -1,0 +1,325 @@
+{
+ "ld_sha256": "b670c8fbcce3fdfa125d1e6387d35dab8b56dfd72d81ba7ed6344167e58e074a",
+ "settings": [
+  {
+   "missing": 0.0,
+   "causal": 2,
+   "n": 200000,
+   "L": 5,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": false,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.1,
+   "causal": 0,
+   "n": 5000,
+   "L": 20,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.1,
+   "causal": 1,
+   "n": 5000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 3,
+   "n": 50000,
+   "L": 5,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.3,
+   "causal": 1,
+   "n": 200000,
+   "L": 5,
+   "erv": true,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.3,
+   "causal": 3,
+   "n": 200000,
+   "L": 1,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": false,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 3,
+   "n": 50000,
+   "L": 20,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.05,
+   "causal": 0,
+   "n": 5000,
+   "L": 1,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": false,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.1,
+   "causal": 3,
+   "n": 50000,
+   "L": 5,
+   "erv": false,
+   "prior": null,
+   "check_ld": false,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 5,
+   "n": 5000,
+   "L": 10,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": false,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 3,
+   "n": 200000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.05,
+   "causal": 2,
+   "n": 50000,
+   "L": 5,
+   "erv": true,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.05,
+   "causal": 0,
+   "n": 5000,
+   "L": 1,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.05,
+   "causal": 1,
+   "n": 200000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.05,
+   "causal": 3,
+   "n": 200000,
+   "L": 1,
+   "erv": true,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 5,
+   "n": 5000,
+   "L": 10,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.0,
+   "causal": 5,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.1,
+   "causal": 5,
+   "n": 50000,
+   "L": 20,
+   "erv": true,
+   "prior": null,
+   "check_ld": false,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.05,
+   "causal": 5,
+   "n": 200000,
+   "L": 10,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.0,
+   "causal": 1,
+   "n": 200000,
+   "L": 5,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.0,
+   "causal": 5,
+   "n": 50000,
+   "L": 1,
+   "erv": true,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.0,
+   "causal": 1,
+   "n": 50000,
+   "L": 10,
+   "erv": true,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 3,
+   "n": 5000,
+   "L": 20,
+   "erv": true,
+   "prior": null,
+   "check_ld": false,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.1,
+   "causal": 5,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.0,
+   "causal": 0,
+   "n": 5000,
+   "L": 20,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.05,
+   "causal": 1,
+   "n": 200000,
+   "L": 20,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": false,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.05,
+   "causal": 5,
+   "n": 200000,
+   "L": 10,
+   "erv": true,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.0,
+   "causal": 3,
+   "n": 50000,
+   "L": 5,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.1,
+   "causal": 5,
+   "n": 200000,
+   "L": 20,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 5,
+   "n": 5000,
+   "L": 20,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.05,
+   "causal": 0,
+   "n": 50000,
+   "L": 1,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.1,
+   "causal": 3,
+   "n": 200000,
+   "L": 5,
+   "erv": true,
+   "prior": "gamma",
+   "check_ld": true,
+   "coverage": 0.9
+  }
+ ]
+}

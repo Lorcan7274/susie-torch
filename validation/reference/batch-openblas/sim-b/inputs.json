@@ -1,0 +1,65 @@
+{
+ "ld_sha256": "f7970853f3ba0143920e42a31d1525095a5b76ea88bcabb416ea731d9f4a8095",
+ "settings": [
+  {
+   "missing": 0.0,
+   "causal": 0,
+   "n": 50000,
+   "L": 5,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.0,
+   "causal": 0,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.3,
+   "causal": 1,
+   "n": 200000,
+   "L": 10,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 3,
+   "n": 5000,
+   "L": 20,
+   "erv": true,
+   "prior": "gamma",
+   "check_ld": false,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.3,
+   "causal": 5,
+   "n": 200000,
+   "L": 5,
+   "erv": true,
+   "prior": "gamma",
+   "check_ld": false,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.1,
+   "causal": 1,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": false,
+   "coverage": 0.9
+  }
+ ]
+}

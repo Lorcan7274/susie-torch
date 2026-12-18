@@ -1,0 +1,125 @@
+{
+ "ld_sha256": "bfddb5ad9d4c1d315714fdb28465c03433b8bcbe6e16e46722b6c92889345b9c",
+ "settings": [
+  {
+   "missing": 0.3,
+   "causal": 5,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": false,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.05,
+   "causal": 5,
+   "n": 5000,
+   "L": 1,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.1,
+   "causal": 2,
+   "n": 200000,
+   "L": 20,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.05,
+   "causal": 2,
+   "n": 5000,
+   "L": 10,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.0,
+   "causal": 5,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": false,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.3,
+   "causal": 1,
+   "n": 5000,
+   "L": 5,
+   "erv": false,
+   "prior": "gamma",
+   "check_ld": true,
+   "coverage": 0.95
+  },
+  {
+   "missing": 0.1,
+   "causal": 2,
+   "n": 50000,
+   "L": 10,
+   "erv": true,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.1,
+   "causal": 5,
+   "n": 50000,
+   "L": 1,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": false,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.1,
+   "causal": 1,
+   "n": 5000,
+   "L": 5,
+   "erv": true,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.0,
+   "causal": 2,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": "sparse",
+   "check_ld": true,
+   "coverage": 0.99
+  },
+  {
+   "missing": 0.0,
+   "causal": 0,
+   "n": 5000,
+   "L": 10,
+   "erv": true,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.9
+  },
+  {
+   "missing": 0.0,
+   "causal": 2,
+   "n": 50000,
+   "L": 10,
+   "erv": false,
+   "prior": null,
+   "check_ld": true,
+   "coverage": 0.99
+  }
+ ]
+}
