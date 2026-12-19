@@ -14,6 +14,7 @@ from .stages import Stages
 SQRT_EPS = math.sqrt(sys.float_info.epsilon)
 VERSIONS = ("0.12.35", "0.14.2")
 MASKED_NAN = "R has missing values among variants this column leaves out; remove them from R instead"
+EIGEN_NAN = "infinite or missing values in 'x'"
 
 
 @dataclass
@@ -41,7 +42,8 @@ class BatchResult:
     """G fits on one LD matrix: column g of each array, or entry g of each list, is column g's fit.
 
     pip and cs are NaN for variants a column leaves out and for every variant of a column whose fit
-    stopped with error[g]; s is NaN where the LD check was off; alpha, mu and mu2 are L x p x G.
+    stopped with error[g]; s is NaN where the LD check was off or found missing values in R; alpha, mu
+    and mu2 are L x p x G.
     """
     pip: np.ndarray
     cs: np.ndarray
@@ -185,6 +187,8 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
             here = keep[:, g]
             if not here.any():
                 error[g] = "The column has no variants"
+            elif nan and own_nan[g] and check_ld[g]:
+                error[g], s[g] = EIGEN_NAN, math.nan
             elif n[g] <= 1:
                 error[g] = "n must be greater than 1"
             elif np.isinf(Xty[here, g]).any():
@@ -273,7 +277,7 @@ def fit(z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, estimate_
 
 def single(out, L, check_ld, max_iter):
     """The one column of a fit_batch result as a Result, raising or warning as susieR would."""
-    s = float(out.s[0]) if check_ld else None
+    s = float(out.s[0]) if check_ld and not math.isnan(out.s[0]) else None
     if out.error[0] is not None:
         e = FitError(out.error[0])
         e.s = s

@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import torch
 
-from .fit import VERSIONS, fit_batch, pick_device, single
+from .fit import EIGEN_NAN, VERSIONS, fit_batch, pick_device, single
 from .ibss import FitError
 from .rformat import format_r
 from .stages import Stages
@@ -88,8 +88,9 @@ def run(args):
     if args.stats:
         with open(args.stats, "w") as fh:
             json.dump(out.stats, fh)
-    with open(f"{args.out_prefix}.susie.lambda.txt", "w") as fh:
-        fh.write(("NA" if not args.check_ld else format_r(float(out.s[0]), digits=7)) + "\n")
+    if out.error[0] != EIGEN_NAN:
+        with open(f"{args.out_prefix}.susie.lambda.txt", "w") as fh:
+            fh.write(("NA" if not args.check_ld else format_r(float(out.s[0]), digits=7)) + "\n")
     result = single(out, args.max_causal, args.check_ld, 100)
     write_results(args.out_prefix, result)
     return result

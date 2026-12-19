@@ -98,6 +98,12 @@ def test_missing_ld_values_inside_and_outside_a_column():
     out = fit_batch(np.stack([z, z], 1), R, 5000, mask=mask, check_ld=False)
     assert out.error[0] == "Input XtX matrix contains NAs"
     assert out.error[1].startswith("R has missing values")
+    checked = fit_batch(np.stack([z, z], 1), R, 5000, mask=mask)
+    assert checked.error[0] == "infinite or missing values in 'x'" and np.isnan(checked.s[0])
+    assert checked.error[1].startswith("R has missing values") and np.isfinite(checked.s[1])
+    with pytest.raises(FitError, match="missing values in 'x'") as e:
+        fit(z, R, 5000)
+    assert e.value.s is None
 
 
 def test_approx_ld_check_is_exact_on_positive_definite_ld(batch):
@@ -217,3 +223,17 @@ def test_matches_susier(tmp_path, erv, check_ld):
     assert [a[1:] for a in r] == [b[1:] for b in t]
     sr, st = ((tmp_path / f"{k}.susie.lambda.txt").read_text().strip() for k in "rt")
     assert sr == st or abs(float(sr) - float(st)) <= TOL
+
+
+@pytest.mark.skipif(SUSIER not in ("0.12.35", "0.14.2"), reason="needs Rscript with susieR 0.12.35 or 0.14.2")
+def test_missing_ld_value_stops_as_susie_rss_does(tmp_path):
+    z, R = region(7, p=40)
+    R[3, 5] = R[5, 3] = np.nan
+    np.savetxt(tmp_path / "z.txt", z)
+    R.astype(np.float32).tofile(tmp_path / "ld.f32")
+    args = [str(tmp_path / "z.txt"), str(tmp_path / "ld.f32"), "5000", "10", "0.95"]
+    r = subprocess.run([RSCRIPT, str(ROOT / "validation" / "susie_rss.R"), *args, str(tmp_path / "r"), "none", "FALSE",
+                        "TRUE"], capture_output=True, text=True)
+    assert r.returncode == 1 and "infinite or missing values in 'x'" in r.stderr
+    assert main([*args, str(tmp_path / "t"), "none", "FALSE", "TRUE", "--device", "cpu"]) == 1
+    assert not any(tmp_path.glob("*.susie.lambda.txt"))
