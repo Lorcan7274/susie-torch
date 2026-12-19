@@ -1,8 +1,13 @@
+from functools import cache
+from pathlib import Path
+
 import numpy as np
+
+TIES = Path(__file__).resolve().parent / "reference" / "sim-ld-ties.npz"
 
 
 def region(seed, p, n, causal, n_ref=1000, block=20, duplicates=0, copies=3, prior=None, flips=0, broken=None,
-           nan_z=0):
+           nan_z=0, dtype=np.float32):
     """Z-scores and float32 LD for a simulated region; duplicates groups of copies variants are perfectly correlated.
 
     prior: None, "gamma" (all positive), "sparse" (a third of the weights zero) or "zero" (all zero);
@@ -44,7 +49,30 @@ def region(seed, p, n, causal, n_ref=1000, block=20, duplicates=0, copies=3, pri
         weights = rng.gamma(0.5, size=p)
     elif prior == "sparse":
         weights = rng.gamma(0.5, size=p) * (rng.uniform(size=p) > 1 / 3)
-    return z, R.astype(np.float32), weights
+    return z, R.astype(dtype), weights
+
+
+def near_ties(R, tol=1e-13):
+    """Flat indices and float32 values of the entries of R within tol of a float32 rounding tie, where another
+    BLAS's last-bit differences in R could round them the other way."""
+    f = R.astype(np.float32)
+    mid = [(f.astype(np.float64) + np.nextafter(f, np.float32(d)).astype(np.float64)) / 2 for d in (np.inf, -np.inf)]
+    with np.errstate(invalid="ignore"):
+        idx = np.flatnonzero(np.minimum(np.abs(R - mid[0]), np.abs(R - mid[1])) < tol)
+    return idx.astype(np.uint32), f.ravel()[idx]
+
+
+@cache
+def ties():
+    return dict(np.load(TIES)) if TIES.exists() else {}
+
+
+def as_float32(R, key):
+    """R in float32, with the near-tie entries recorded for key (see validation/ties.py) as the references have them."""
+    f = R.astype(np.float32)
+    if f"{key}__idx" in ties():
+        f.ravel()[ties()[f"{key}__idx"]] = ties()[f"{key}__val"]
+    return f
 
 
 def cases():

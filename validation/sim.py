@@ -18,7 +18,8 @@ def inputs(case, work, ref_dir=None):
     """The case's input files; Z-scores come from the reference when it kept them, since BLAS may round differently."""
     z, ld, prior = simulate.region(case["seed"], case["p"], case["n"], case["causal"], duplicates=case["duplicates"],
                                    copies=case["copies"], prior=case["prior"], flips=case["flips"],
-                                   broken=case["broken"], nan_z=case["nan_z"])
+                                   broken=case["broken"], nan_z=case["nan_z"], dtype=np.float64)
+    ld = simulate.as_float32(ld, case["id"])
     kept = None if ref_dir is None else Path(ref_dir) / "z.txt.gz"
     if kept is not None and kept.exists():
         z = np.loadtxt(kept)

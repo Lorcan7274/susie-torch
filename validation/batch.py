@@ -73,9 +73,12 @@ def ukbb_ld(window, p, cache, gwas2atlas):
     return r
 
 
-def load_ld(spec, args):
+def load_ld(name, args):
+    spec = SETS[name]
     if spec["source"] == "sim":
-        return simulate.region(spec["seed"], spec["p"], 50000, 0, duplicates=spec.get("duplicates", 0))[1]
+        R = simulate.region(spec["seed"], spec["p"], 50000, 0, duplicates=spec.get("duplicates", 0),
+                            dtype=np.float64)[1]
+        return simulate.as_float32(R, name)
     return ukbb_ld(spec["window"], spec["p"], args.cache, args.gwas2atlas)
 
 
@@ -119,7 +122,7 @@ def case(c, g):
 def reference(args):
     for name in select(args):
         spec, ref = SETS[name], Path(args.ref) / name
-        ld = load_ld(spec, args)
+        ld = load_ld(name, args)
         Z, mask, prior, settings = columns(spec, ld)
         ref.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(ref / "inputs.npz", Z=Z, mask=mask, prior=prior)
@@ -135,9 +138,9 @@ def reference(args):
 def compare(args):
     rows = []
     for name in select(args):
-        spec, ref = SETS[name], Path(args.ref) / name
+        ref = Path(args.ref) / name
         meta = json.loads((ref / "inputs.json").read_text())
-        ld = load_ld(spec, args)
+        ld = load_ld(name, args)
         if ld_sha(ld) != meta["ld_sha256"]:
             rows.append({"set": name, "agree": False, "note": "LD differs from the reference's"})
             continue
