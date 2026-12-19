@@ -102,7 +102,25 @@ With `ld_check_mode="approx"`, `s` matched susieR to rounding on the simulated L
 
 In float32 the largest differences were 1.5e-6 for PIPs and 8.9e-7 for `s` over the 143 simulated regions, and 1.2e-7 and 8.9e-7 over the 70 masked columns. Every credible set, converged flag and error matched. One simulated region exceeded the 1e-6 PIP criterion.
 
-`validation/results/` holds one row per fit for every comparison above. No GPU was available where they ran; `bench/h200.sbatch` repeats all of them on a GPU. To rerun them on the CPU:
+The same comparisons ran on a GPU, an NVIDIA GeForce RTX 4070 Laptop with 8 GB of memory, against the same susieR outputs. In float64, every fit met every criterion except with `ld_check_mode="approx"`, which missed on `s` alone in four UK Biobank columns, by 5.8e-5 to 7.5e-5, as it does on the CPU:
+
+| Comparison on the GPU | Fits | Largest PIP difference | Identical sets and labels | Same converged flag | Largest `s` difference | Same error |
+|---|---:|---:|---:|---:|---:|---:|
+| Simulated regions, susieR 0.12.35 with reference BLAS | 143 | 1.3e-8 | 138 of 138 | 138 of 138 | 5.7e-8 | 5 of 5 |
+| Simulated regions, susieR 0.12.35 with OpenBLAS | 143 | 1.5e-8 | 138 of 138 | 138 of 138 | 5.5e-8 | 5 of 5 |
+| Simulated regions, susieR 0.14.2 with `susier="0.14.2"` | 143 | 1.4e-8 | 138 of 138 | 138 of 138 | 5.5e-8 | 5 of 5 |
+| Masked columns on simulated LD | 50 | 2.7e-8 | 50 of 50 | 50 of 50 | 1e-16 | none stopped |
+| Masked columns on UK Biobank LD of 2,000 to 12,000 variants | 16 | 1.4e-9 | 16 of 16 | 16 of 16 | 5e-12 | none stopped |
+| Masked columns on UK Biobank LD of 16,000 variants, LD check off | 4 | 9.5e-10 | 4 of 4 | 4 of 4 | not run | none stopped |
+| The 66 masked columns up to 12,000 variants with `ld_check_mode="approx"` | 66 | 2.7e-8 | 66 of 66 | 66 of 66 | 7.5e-5 | none stopped |
+
+The float64 LD check of 16,000 variants needs more than 8 GB, so on the GPU it has not been compared with susieR. At 12,000 variants the exact check of the masked batch fitted only with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+
+Float32 on the GPU gave the same credible sets, converged flags and errors as susieR in all 143 simulated regions and all 70 masked columns, including those at 16,000 variants. Its `s` was less accurate than on the CPU: up to 8.0e-6 from susieR's. Five simulated regions and eight UK Biobank columns missed a 1e-6 criterion, all but one of them on `s`; the other missed on PIPs, by 1.7e-6 at most.
+
+Three simulated regions (`sim068`, `sim078` and `sim123`) have one LD value that lies almost exactly between two float32 numbers. The GPU machine's CPU rounded it the other way, so `validation.sim` skipped them because their checksums differed from the reference's. Rounding that value as the reference did reproduced the checksums, and the table includes the three regions run on that LD.
+
+`validation/results/` holds one row per fit for every comparison above. `bench/h200.sbatch` repeats them all on a larger GPU; it has not run yet. To rerun them on the CPU:
 
 ```bash
 python -m validation.sim compare --work /tmp/sim --ref validation/reference/sim-refblas
@@ -160,7 +178,29 @@ In a batch, the exact LD check needs one eigendecomposition per distinct mask. `
 
 The approximate search's cost grows with the square of a column's masked variants. Up to 10% masked, it was faster than the exact check; at 30%, slower. Its error did not shrink as blocks grew. With no signs flipped, every Z-score came from the positive eigenvalues of the full matrix, which the approximation uses: it put `s` within 1.2e-8 of 0, while the exact check gave up to 7.4e-5.
 
-No GPU was available here, so the tables have no GPU rows. `bench/submit_h200.sh` finds the H200 partition and GPU type with `sinfo` and submits `bench/h200.sbatch`. That job runs the tests and every validation on the GPU, then fits batches of 1, 8, 64 and 256 regions at each block size (with a mask per column for batches of up to 8, in both LD check modes) and records seconds, peak GPU memory and fits per second. `python bench/bench.py table` prints the results as a table.
+### GPU
+
+On the RTX 4070 Laptop GPU, batches share one LD check, so fitting 256 regions together is far faster per region than fitting them one at a time. Each batch ran in float64 with n = 200,000 and L = 10, without masks; its first region is the one in the CPU table. Each configuration ran once.
+
+| Variants | LD check, once per batch (s) | Fit, 1 region (s) | Fit, 8 (s) | Fit, 64 (s) | Fit, 256 (s) | Regions per second, batch of 256 | Peak GPU memory (GiB) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2,000 | 0.2 | 0.1 | 0.5 | 1.3 | 3.2 | 74.2 | 0.55 |
+| 4,000 | 1.6 | 0.3 | 0.8 | 3.0 | 8.6 | 25.1 | 1.10 |
+| 8,000 | 9.4 | 0.6 | 1.7 | 7.4 | 27.0 | 7.0 | 2.90 |
+| 12,000 | 29.2 | 0.3 | 2.5 | 16.7 | 69.2 | 2.6 | 6.50 |
+
+When each region has its own mask, the exact LD check repeats the eigendecomposition for every mask. With 8 masks, each hiding 5% of variants, the approximate check was 3 to 5 times as fast:
+
+| Variants | Exact LD check, 8 masks (s) | Approximate LD check, 8 masks (s) | Peak GPU memory, exact (GiB) | Peak GPU memory, approximate (GiB) |
+|---:|---:|---:|---:|---:|
+| 2,000 | 1.4 | 0.4 | 0.20 | 0.18 |
+| 4,000 | 10.6 | 2.2 | 0.78 | 0.72 |
+| 8,000 | 64.4 | 13.3 | 3.10 | 2.87 |
+| 12,000 | 208.5 | 39.6 | 6.96 | 6.45 |
+
+The exact check at 12,000 variants ran out of memory at first and was timed with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. At 16,000 variants the float64 LD check does not fit in 8 GB; the fit alone peaked at 2.1 GiB.
+
+`bench/submit_h200.sh` finds the H200 partition and GPU type with `sinfo` and submits `bench/h200.sbatch`, which has not run yet. That job runs the tests and every validation on the GPU, then fits batches of 1, 8, 64 and 256 regions at each block size (with a mask per column for batches of up to 8, in both LD check modes) and records seconds, peak GPU memory and fits per second. `python bench/bench.py table` prints the results as a table.
 
 ```bash
 GWAS2ATLAS=$HOME/gwas2atlas PYTHON=$HOME/envs/susie/bin/python bench/submit_h200.sh
