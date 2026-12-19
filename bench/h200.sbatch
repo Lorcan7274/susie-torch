@@ -10,6 +10,7 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
 PYTHON=${PYTHON:-python}
+export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 : "${GWAS2ATLAS:?set GWAS2ATLAS to a gwas2atlas checkout}"
 WORK=${WORK:-$PWD/h200-work}
 OUT=${OUT:-$PWD/h200-results/${SLURM_JOB_ID:-local}}
