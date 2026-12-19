@@ -24,7 +24,10 @@ def submatrix(X, idx, block_bytes=1 << 26):
 
 
 def eigen(X):
-    """Eigenvalues of X in float64, those below 1e-8 set to 0, and its eigenvectors."""
+    """Eigenvalues of X in float64, those below 1e-8 set to 0, and its eigenvectors; all NaN if X holds a NaN,
+    which LAPACK passes through but CUDA's solver stops on."""
+    if has_nan(X):
+        return torch.full((X.shape[0],), math.nan, dtype=F64, device=X.device), torch.full_like(X, math.nan)
     lam, vec = torch.linalg.eigh(X)
     lam = lam.to(F64)
     return torch.where(lam < 1e-8, 0.0, lam), vec
