@@ -106,9 +106,16 @@ def gpu(args):
                     rng = np.random.default_rng(G)
                     mask = rng.uniform(size=(size, G)) > 0.05
                 torch.cuda.empty_cache()
-                start = time.perf_counter()
-                out = fit_batch(Z[:, :G], X, N, mask=mask, ld_check_mode=mode, device=device)
+                start, out = time.perf_counter(), None
+                try:
+                    out = fit_batch(Z[:, :G], X, N, mask=mask, ld_check_mode=mode, device=device)
+                except torch.OutOfMemoryError:
+                    pass
                 seconds = time.perf_counter() - start
+                if out is None:
+                    print(f"out of GPU memory: {size} variants, batch {G}, {'masked' if masked else 'no masks'}, "
+                          f"{mode} LD check", file=sys.stderr, flush=True)
+                    continue
                 emit({"engine": "torch", "device": torch.cuda.get_device_name(device), "p": size, "G": G,
                       "masks": "own per column" if masked else "none", "ld_check": mode, "load_seconds": load,
                       "seconds": seconds,
