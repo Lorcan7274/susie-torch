@@ -4,14 +4,15 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=192G
 #SBATCH --output=susie-torch-h200-%j.out
-# GPU validation and benchmarks; submit with bench/submit_h200.sh, which picks the H200 partition and gres.
+# GPU validation and benchmarks; submit with bench/submit_h200.sh, which picks the H200 partition and gres, or run
+# it with bash on a node that already has the GPU.
 # Needs PYTHON with susie-torch[validate] and CUDA torch installed, and GWAS2ATLAS pointing at a gwas2atlas checkout.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
 PYTHON=${PYTHON:-python}
 : "${GWAS2ATLAS:?set GWAS2ATLAS to a gwas2atlas checkout}"
 WORK=${WORK:-$PWD/h200-work}
-OUT=${OUT:-$PWD/h200-results/$SLURM_JOB_ID}
+OUT=${OUT:-$PWD/h200-results/${SLURM_JOB_ID:-local}}
 mkdir -p "$WORK" "$OUT"
 nvidia-smi
 "$PYTHON" -c "import torch; assert torch.cuda.is_available(), 'no CUDA device'; print(torch.__version__, torch.cuda.get_device_name())"
