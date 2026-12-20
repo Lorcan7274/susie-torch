@@ -48,4 +48,5 @@ class Stages:
                  "host_peak_is_per_stage": resettable}
         if cuda:
             entry["peak_device_gib"] = torch.cuda.max_memory_allocated(self.device) / 2**30
+            entry["peak_device_reserved_gib"] = torch.cuda.max_memory_reserved(self.device) / 2**30
         self.stats[name] = entry

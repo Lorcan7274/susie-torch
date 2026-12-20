@@ -1,15 +1,24 @@
 """Time and peak memory of susie_rss.R and susie-torch on UK Biobank LD blocks of 2k to 16k variants.
 
-`cpu` runs one engine (R or torch) on one region per size, each in a fresh process; `gpu` fits batches of
-regions that share each block on a CUDA device; `table` prints the measured results as Markdown.
+`prepare` downloads the blocks and draws each block's Z-scores once, so timed jobs never wait on the network and
+every machine fits the same regions; `cli` runs one engine (R or susie-torch's command line) on one region, each run
+in a fresh process; `parallel` runs R on many regions at once, several processes of a few threads each, as a CPU
+node would fine-map many GWAS; `batch` fits one region, batches of regions that share a block, and batches with a
+mask per region, through fit_batch on a GPU or the CPU; `table` prints medians over repeats. Every output file
+starts with a row describing the machine and software the runs used.
 """
 import argparse
 import json
 import math
 import os
+import platform
+import shutil
+import statistics
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +33,82 @@ from susie_torch import fit_batch  # noqa: E402
 
 SIZES = {spec["p"]: name for name, spec in batch.SETS.items() if spec["source"] == "ukbb"}
 N = 200000
+R_INFO = ('cat(R.version.string, as.character(packageVersion("susieR")), La_library(), extSoftVersion()[["BLAS"]], '
+          'sep = "\\n")')
+
+
+def cpu_model():
+    try:
+        with open("/proc/cpuinfo") as fh:
+            return next(line.split(":", 1)[1].strip() for line in fh if line.startswith("model name"))
+    except (OSError, StopIteration):
+        return platform.processor() or platform.machine()
+
+
+def command(*cmd, cwd=None):
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def smi(device, fields):
+    """nvidia-smi's values of fields for device, or None; the device is found by UUID, else taken as the first."""
+    if device.type != "cuda" or not shutil.which("nvidia-smi"):
+        return None
+    uuid = getattr(torch.cuda.get_device_properties(device), "uuid", None)
+    for which in ([f"--id=GPU-{uuid}"] if uuid else []) + [None]:
+        out = command("nvidia-smi", *([which] if which else []), f"--query-gpu={','.join(fields)}",
+                      "--format=csv,noheader,nounits")
+        if out:
+            return dict(zip(fields, (v.strip() for v in out.splitlines()[0].split(","))))
+    return None
+
+
+STATE = ["clocks.sm", "clocks.max.sm", "temperature.gpu", "power.draw"]
+
+
+def gpu_state(device):
+    """The GPU's clocks, temperature, power and the reasons its clocks are held down, to show throttling."""
+    for reasons in ("clocks_event_reasons.active", "clocks_throttle_reasons.active", None):
+        state = smi(device, STATE + ([reasons] if reasons else []))
+        if state:
+            return state
+    return None
+
+
+def environment(device, args, rscript=None):
+    env = {"kind": "environment", "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "host": platform.node(), "cpu": cpu_model(), "logical_cpus": os.cpu_count(), "threads": args.threads,
+           "python": platform.python_version(), "torch": torch.__version__, "numpy": np.__version__,
+           "commit": command("git", "rev-parse", "--short", "HEAD", cwd=ROOT),
+           "slurm_job": os.environ.get("SLURM_JOB_ID")}
+    if device.type == "cuda":
+        props = torch.cuda.get_device_properties(device)
+        env.update(gpu=props.name, gpu_memory_gib=props.total_memory / 2**30, cuda=torch.version.cuda,
+                   allocator=os.environ.get("PYTORCH_CUDA_ALLOC_CONF"),
+                   linalg=str(torch.backends.cuda.preferred_linalg_library()),
+                   **(smi(device, ["driver_version", "serial", "pci.bus_id", "power.limit"]) or {}))
+    if rscript:
+        info = command(rscript, "-e", R_INFO)
+        if info is None:
+            raise SystemExit(f"{rscript} cannot load susieR")
+        env.update(zip(("r", "susier", "lapack", "blas"), info.splitlines()))
+        if env["susier"] != "0.12.35":
+            print(f"warning: {rscript} has susieR {env['susier']}, not 0.12.35", file=sys.stderr)
+    return env
+
+
+def sizes(args):
+    return [int(s) for s in args.sizes.split(",")]
+
+
+def check_cache(args):
+    missing = [s for s in sizes(args) if not (Path(args.cache) / f"{batch.SETS[SIZES[s]]['window']}_{s}.npy").exists()]
+    if args.no_download and missing:
+        raise SystemExit(f"no block of {', '.join(map(str, missing))} variants in {args.cache}; "
+                         "run `bench/bench.py prepare` first")
 
 
 def block(size, args):
@@ -44,28 +129,58 @@ def write_inputs(size, args):
     return work
 
 
-def cpu(args):
-    for size in map(int, args.sizes.split(",")):
-        work = write_inputs(size, args)
-        prefix = work / args.engine
-        common = [str(work / "z.txt"), str(work / "ld.f32"), str(N), "10", "0.95", str(prefix), "none", "FALSE", "TRUE"]
-        env = {**os.environ, **{k: str(args.threads) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
-                                                                "MKL_NUM_THREADS")}}
-        if args.engine == "torch":
-            cmd = [sys.executable, "-m", "susie_torch", *common, "--device", "cpu", "--threads", str(args.threads),
-                   "--stats", f"{prefix}.timing.json"]
-        else:
-            cmd = [args.rscript, str(ROOT / "bench" / "susie_rss_timed.R"), *common]
-        start = time.perf_counter()
-        done = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        wall = time.perf_counter() - start
-        if done.returncode:
-            raise SystemExit(done.stderr)
-        stages = json.loads(Path(f"{prefix}.timing.json").read_text())
-        row = {"engine": args.label or args.engine, "device": "cpu", "threads": args.threads, "p": size, "G": 1,
-               "wall_seconds": wall, "stages": stages,
-               "peak_host_gib": max(s["peak_host_gib"] for s in stages.values())}
-        emit(row, args.out)
+def prepare(args):
+    check_cache(args)
+    for size in sizes(args):
+        columns(size, max(batches(args)), args)
+        print(size, write_inputs(size, args), flush=True)
+
+
+def batches(args):
+    return sorted(int(b) for b in args.batches.split(","))
+
+
+def columns(size, G, args):
+    """G columns of Z-scores for the block, drawn once and kept beside it, the first the validation column's."""
+    path = Path(args.cache) / f"{batch.SETS[SIZES[size]]['window']}_{size}_Z.npy"
+    if path.exists():
+        Z = np.load(path)
+        if Z.shape[1] >= G:
+            return Z[:, :G]
+    if args.no_download:
+        raise SystemExit(f"no Z-scores for {size} variants in {args.cache}; run `bench/bench.py prepare` first")
+    ld, z0 = block(size, args)
+    Z = draw(torch.from_numpy(ld), z0, G, size)
+    np.save(path, Z)
+    return Z
+
+
+def cli(args):
+    check_cache(args)
+    rscript = args.rscript if args.engine == "r" else None
+    emit(environment(torch.device("cpu"), args, rscript), args.out)
+    env = {**os.environ, **{k: str(args.threads) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
+                                                            "MKL_NUM_THREADS")}}
+    for rep in range(args.first_repeat, args.first_repeat + args.repeats):
+        for size in sizes(args):
+            work = write_inputs(size, args)
+            prefix = work / args.engine
+            common = [str(work / "z.txt"), str(work / "ld.f32"), str(N), "10", "0.95", str(prefix), "none", "FALSE",
+                      "TRUE"]
+            if args.engine == "torch":
+                cmd = [sys.executable, "-m", "susie_torch", *common, "--device", "cpu", "--threads",
+                       str(args.threads), "--stats", f"{prefix}.timing.json"]
+            else:
+                cmd = [rscript, str(ROOT / "bench" / "susie_rss_timed.R"), *common]
+            start = time.perf_counter()
+            done = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            wall = time.perf_counter() - start
+            if done.returncode:
+                raise SystemExit(done.stderr)
+            stages = json.loads(Path(f"{prefix}.timing.json").read_text())
+            emit({"kind": "run", "mode": "cli", "engine": args.label or args.engine, "device": "cpu",
+                  "threads": args.threads, "p": size, "G": 1, "repeat": rep, "wall_seconds": wall, "stages": stages,
+                  "peak_host_gib": max(s["peak_host_gib"] for s in stages.values())}, args.out)
 
 
 def draw(ld, z0, G, seed):
@@ -86,45 +201,99 @@ def draw(ld, z0, G, seed):
     return Z
 
 
-def gpu(args):
+def runs(G, max_masked):
+    """The configurations timed for a batch of G regions: no masks, then a mask per region in each LD check mode."""
+    yield None, "exact"
+    if G <= max_masked:
+        yield "own per column", "exact"
+        yield "own per column", "approx"
+
+
+def batch_runs(args):
+    """fit_batch on one region, on batches of regions that share each block, and on batches with a mask per region."""
+    check_cache(args)
     device = torch.device(args.device)
-    warm = torch.eye(64, dtype=torch.float64)
-    fit_batch(np.ones((64, 2)), warm, N, device=device)
-    for size in map(int, args.sizes.split(",")):
-        ld, z0 = block(size, args)
-        load = time.perf_counter()
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise SystemExit("no CUDA device; --device cpu runs the same steps on the CPU")
+    if args.linalg:
+        torch.backends.cuda.preferred_linalg_library(args.linalg)
+    sync = (lambda: torch.cuda.synchronize(device)) if device.type == "cuda" else (lambda: None)
+    name = torch.cuda.get_device_name(device) if device.type == "cuda" else f"CPU: {cpu_model()}"
+    if device.type == "cpu":
+        torch.set_num_threads(args.threads)
+    emit(environment(device, args), args.out)
+    Gs = batches(args)
+    warm = torch.eye(256, dtype=torch.float64) * 0.5 + 0.5 / 256
+    for masks, mode in runs(Gs[0], args.max_masked):
+        fit_batch(np.ones((256, 2)), warm, N, mask=None if masks is None else np.arange(256) % 7 > 0,
+                  ld_check_mode=mode, device=device)
+    deadline = time.monotonic() + 60 * args.minutes if args.minutes else math.inf
+    peak = "peak_device_gib" if device.type == "cuda" else "peak_host_gib"
+    for size in sizes(args):
+        ld, _ = block(size, args)
+        Z = columns(size, Gs[-1], args)
+        start = time.perf_counter()
         X = torch.from_numpy(ld).to(device=device, dtype=torch.float64)
-        torch.cuda.synchronize(device)
-        load = time.perf_counter() - load
-        Z = draw(X, z0, max(map(int, args.batches.split(","))), size)
-        for G in map(int, args.batches.split(",")):
-            for masked, mode in ((False, "exact"), (True, "exact"), (True, "approx")):
-                if masked and G > args.max_masked:
-                    continue
-                mask = None
-                if masked:
-                    rng = np.random.default_rng(G)
-                    mask = rng.uniform(size=(size, G)) > 0.05
-                torch.cuda.empty_cache()
-                start, out = time.perf_counter(), None
-                try:
-                    out = fit_batch(Z[:, :G], X, N, mask=mask, ld_check_mode=mode, device=device)
-                except torch.OutOfMemoryError:
-                    pass
-                seconds = time.perf_counter() - start
-                if out is None:
-                    print(f"out of GPU memory: {size} variants, batch {G}, {'masked' if masked else 'no masks'}, "
-                          f"{mode} LD check", file=sys.stderr, flush=True)
-                    continue
-                emit({"engine": "torch", "device": torch.cuda.get_device_name(device), "p": size, "G": G,
-                      "masks": "own per column" if masked else "none", "ld_check": mode, "load_seconds": load,
-                      "seconds": seconds,
-                      "fits_per_second": G / seconds, "stages": out.stats,
-                      "peak_device_gib": max(s.get("peak_device_gib", 0) for s in out.stats.values()),
-                      "converged": int(out.converged.sum()), "errors": sum(e is not None for e in out.error)},
-                     args.out)
+        sync()
+        load = time.perf_counter() - start
+        for rep in range(args.first_repeat, args.first_repeat + args.repeats):
+            if rep > args.first_repeat and time.monotonic() > deadline:
+                print(f"past --minutes: {size} variants ran {rep - args.first_repeat} time(s)", file=sys.stderr,
+                      flush=True)
+                break
+            for G in Gs:
+                for masks, mode in runs(G, args.max_masked):
+                    mask = None if masks is None else np.random.default_rng(G).uniform(size=(size, G)) > 0.05
+                    if device.type == "cuda":
+                        torch.cuda.empty_cache()
+                    time.sleep(args.cooldown)
+                    state = gpu_state(device)
+                    start = time.perf_counter()
+                    try:
+                        out = fit_batch(Z[:, :G], X, N, mask=mask, ld_check_mode=mode, device=device)
+                    except torch.OutOfMemoryError:
+                        print(f"out of memory: {size} variants, batch {G}, {masks or 'no masks'}, {mode} LD check",
+                              file=sys.stderr, flush=True)
+                        continue
+                    seconds = time.perf_counter() - start
+                    emit({"kind": "run", "mode": "batch", "engine": "susie-torch", "device": name, "p": size, "G": G,
+                          "repeat": rep, "masks": masks or "none", "ld_check": mode, "load_seconds": load,
+                          "seconds": seconds, "fits_per_second": G / seconds, "stages": out.stats,
+                          "peak_device_gib": max(s.get(peak, 0) for s in out.stats.values()),
+                          "converged": int(out.converged.sum()), "errors": sum(e is not None for e in out.error),
+                          "gpu_before": state, "gpu_after": gpu_state(device)}, args.out)
         del X
-        torch.cuda.empty_cache()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+
+def parallel(args):
+    """R on K regions of each block at once, in P processes of T threads, as a CPU node fine-maps many GWAS."""
+    check_cache(args)
+    emit(environment(torch.device("cpu"), args, args.rscript), args.out)
+    env = {**os.environ, **{k: str(args.threads) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
+                                                            "MKL_NUM_THREADS")}}
+    K = args.regions or 2 * args.processes
+    for rep in range(args.first_repeat, args.first_repeat + args.repeats):
+        for size in sizes(args):
+            work = write_inputs(size, args)
+            Z = columns(size, K, args)
+            todo = []
+            for k in range(K):
+                np.savetxt(work / f"z{k}.txt", Z[:, k])
+                todo.append([args.rscript, str(ROOT / "bench" / "susie_rss_timed.R"), str(work / f"z{k}.txt"),
+                             str(work / "ld.f32"), str(N), "10", "0.95", str(work / f"parallel{k}"), "none", "FALSE",
+                             "TRUE"])
+            start = time.perf_counter()
+            with ThreadPoolExecutor(args.processes) as pool:
+                done = list(pool.map(lambda cmd: subprocess.run(cmd, env=env, capture_output=True, text=True), todo))
+            seconds = time.perf_counter() - start
+            failed = [d.stderr for d in done if d.returncode]
+            if failed:
+                raise SystemExit(failed[0])
+            emit({"kind": "run", "mode": "parallel", "engine": args.label or "R", "device": "cpu", "p": size, "G": K,
+                  "processes": args.processes, "threads": args.threads, "repeat": rep, "seconds": seconds,
+                  "fits_per_second": K / seconds}, args.out)
 
 
 def emit(row, out):
@@ -134,32 +303,68 @@ def emit(row, out):
             fh.write(json.dumps(row) + "\n")
 
 
+def load_rows(paths):
+    """The runs in the files, each with the environment row that precedes it in its file."""
+    rows = []
+    for path in paths:
+        env = {}
+        for line in Path(path).read_text().splitlines():
+            if not line:
+                continue
+            r = json.loads(line)
+            if r.get("kind") == "environment":
+                env = r
+            elif r.get("kind", "run") == "run":
+                r.setdefault("mode", "cli" if r["device"] == "cpu" and "masks" not in r else "batch")
+                rows.append({**r, "env": env})
+    return rows
+
+
+def median(rows, get):
+    return statistics.median(get(r) for r in rows)
+
+
+def groups(rows, key):
+    out = {}
+    for r in rows:
+        out.setdefault(key(r), []).append(r)
+    return out
+
+
 def table(args):
-    rows = [json.loads(line) for path in args.results for line in Path(path).read_text().splitlines() if line]
-    cpu_rows = [r for r in rows if r["device"] == "cpu"]
-    if cpu_rows:
-        print("| Engine | Variants | Load (s) | LD check (s) | Fit (s) | Total (s) | Peak memory (GiB) |")
-        print("|---|---:|---:|---:|---:|---:|---:|")
-        for r in sorted(cpu_rows, key=lambda r: (r["engine"], r["p"])):
-            st = r["stages"]
-            total = sum(s["seconds"] for s in st.values())
-            print(f"| {r['engine']} | {r['p']:,} | {st['load']['seconds']:.2f} | {st['ld_check']['seconds']:.2f} | "
-                  f"{st['fit']['seconds']:.2f} | {total:.2f} | {r['peak_host_gib']:.2f} |")
-    gpu_rows = [r for r in rows if r["device"] != "cpu"]
-    if gpu_rows:
-        print("\n| Variants | Batch | Masks | LD check | LD check (s) | Fit (s) | Fits per second | "
-              "Peak GPU memory (GiB) |")
-        print("|---:|---:|---|---|---:|---:|---:|---:|")
-        for r in sorted(gpu_rows, key=lambda r: (r["p"], r["G"], r["masks"], r.get("ld_check", "exact"))):
-            st = r["stages"]
-            print(f"| {r['p']:,} | {r['G']} | {r['masks']} | {r.get('ld_check', 'exact')} | "
-                  f"{st['ld_check']['seconds']:.2f} | "
-                  f"{st['fit']['seconds']:.2f} | {r['fits_per_second']:.2f} | {r['peak_device_gib']:.2f} |")
+    rows = load_rows(args.results)
+    cli_rows = [r for r in rows if r["mode"] == "cli"]
+    if cli_rows:
+        print("| Engine | Variants | Runs | Load (s) | LD check (s) | Fit (s) | Total (s) | Peak memory (GiB) |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for (engine, p), rs in sorted(groups(cli_rows, lambda r: (r["engine"], r["p"])).items()):
+            st = lambda k: median(rs, lambda r: r["stages"][k]["seconds"])  # noqa: E731
+            total = median(rs, lambda r: sum(s["seconds"] for s in r["stages"].values()))
+            print(f"| {engine} | {p:,} | {len(rs)} | {st('load'):.2f} | {st('ld_check'):.2f} | {st('fit'):.2f} | "
+                  f"{total:.2f} | {max(r['peak_host_gib'] for r in rs):.2f} |")
+    batch_rows = [r for r in rows if r["mode"] == "batch"]
+    if batch_rows:
+        print("\n| Device | Variants | Batch | Masks | LD check | Runs | LD check (s) | Fit (s) | Fits per second | "
+              "Peak memory (GiB) |")
+        print("|---|---:|---:|---|---|---:|---:|---:|---:|---:|")
+        key = lambda r: (r["device"], r["p"], r["G"], r["masks"], r.get("ld_check", "exact"))  # noqa: E731
+        for (device, p, G, masks, mode), rs in sorted(groups(batch_rows, key).items()):
+            st = lambda k: median(rs, lambda r: r["stages"][k]["seconds"])  # noqa: E731
+            print(f"| {device} | {p:,} | {G} | {masks} | {mode} | {len(rs)} | {st('ld_check'):.2f} | {st('fit'):.2f} | "
+                  f"{median(rs, lambda r: r['fits_per_second']):.2f} | {max(r['peak_device_gib'] for r in rs):.2f} |")
+    par_rows = [r for r in rows if r["mode"] == "parallel"]
+    if par_rows:
+        print("\n| Engine | Variants | Regions | Processes x threads | Runs | Seconds | Fits per second |")
+        print("|---|---:|---:|---|---:|---:|---:|")
+        key = lambda r: (r["engine"], r["p"], r["G"], r["processes"], r["threads"])  # noqa: E731
+        for (engine, p, G, P, T), rs in sorted(groups(par_rows, key).items()):
+            print(f"| {engine} | {p:,} | {G} | {P} x {T} | {len(rs)} | {median(rs, lambda r: r['seconds']):.1f} | "
+                  f"{median(rs, lambda r: r['fits_per_second']):.3f} |")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action", choices=["cpu", "gpu", "table"])
+    ap.add_argument("action", choices=["prepare", "cli", "parallel", "batch", "table"])
     ap.add_argument("results", nargs="*", help="for table: JSON-lines files written with --out")
     ap.add_argument("--engine", choices=["r", "torch"], default="torch")
     ap.add_argument("--label", help="the engine's name in the table, e.g. 'R, OpenBLAS'")
@@ -168,15 +373,23 @@ def main():
     ap.add_argument("--sizes", default="2000,4000,8000,12000,16000")
     ap.add_argument("--batches", default="1,8,64,256")
     ap.add_argument("--max-masked", type=int, default=8, help="largest batch to run with a mask per column")
+    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--first-repeat", type=int, default=1, help="number of the first repeat, to interleave engines")
+    ap.add_argument("--minutes", type=float, help="batch: once past this, run each remaining size only once")
+    ap.add_argument("--cooldown", type=float, default=1.0, help="batch: seconds of rest before each run")
+    ap.add_argument("--linalg", choices=["cusolver", "magma"], help="batch: the CUDA linear algebra library to use")
+    ap.add_argument("--processes", type=int, default=1, help="parallel: R processes at once")
+    ap.add_argument("--regions", type=int, help="parallel: regions per block (default: twice --processes)")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--work", default=str(ROOT / "bench" / "work"))
     ap.add_argument("--cache", help="where UK Biobank blocks are kept (default: --work)")
+    ap.add_argument("--no-download", action="store_true", help="stop rather than download a missing block")
     ap.add_argument("--gwas2atlas", default=os.environ.get("GWAS2ATLAS", str(ROOT.parent / "gwas2atlas")))
     ap.add_argument("--out", help="append one JSON row per run here")
     args = ap.parse_args()
     args.cache = args.cache or args.work
     Path(args.cache).mkdir(parents=True, exist_ok=True)
-    {"cpu": cpu, "gpu": gpu, "table": table}[args.action](args)
+    {"prepare": prepare, "cli": cli, "parallel": parallel, "batch": batch_runs, "table": table}[args.action](args)
 
 
 if __name__ == "__main__":
