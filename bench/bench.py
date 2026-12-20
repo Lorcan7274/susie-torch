@@ -159,13 +159,18 @@ def columns(size, G, args):
     return Z
 
 
+# a forked child is charged the memory of the process it forked from, so children start from this small launcher
+LAUNCHER = ("import os, sys; pid = os.posix_spawnp(sys.argv[2], sys.argv[2:], os.environ); _, s, u = os.wait4(pid, 0); "
+            "open(sys.argv[1], 'w').write(str(u.ru_maxrss)); sys.exit(os.waitstatus_to_exitcode(s))")
+
+
 def run_child(cmd, env, log):
     """Run cmd with its output in log; its exit status and its own peak resident memory in GiB (Linux)."""
+    rss = Path(f"{log}.maxrss")
     with open(log, "w") as fh:
-        proc = subprocess.Popen(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT)
-        _, status, usage = os.wait4(proc.pid, 0)
-    proc.returncode = os.waitstatus_to_exitcode(status)
-    return proc.returncode, usage.ru_maxrss / 2**20
+        code = subprocess.run([sys.executable, "-S", "-c", LAUNCHER, str(rss), *map(str, cmd)], env=env, stdout=fh,
+                              stderr=subprocess.STDOUT).returncode
+    return code, int(rss.read_text()) / 2**20 if rss.exists() else math.nan
 
 
 def thread_env(threads):
@@ -197,6 +202,11 @@ def stages_of(engine, prefix):
     return {"load": {"seconds": s["seconds_read"]}, "fit": {"seconds": s["seconds_fit"]}}
 
 
+def peak_of(stages, rss):
+    """A run's peak memory: R and susie-torch reset the kernel's high-water mark at each step and record each one."""
+    return max([rss] + [s["peak_host_gib"] for s in stages.values() if "peak_host_gib" in s])
+
+
 def cli(args):
     check_cache(args)
     emit(environment(torch.device("cpu"), args, args.rscript if args.engine == "r" else None,
@@ -215,7 +225,7 @@ def cli(args):
             stages = stages_of(args.engine, prefix)
             emit({"kind": "run", "mode": "cli", "engine": args.label or args.engine, "device": "cpu",
                   "threads": args.threads, "p": size, "G": 1, "repeat": rep, "wall_seconds": wall, "stages": stages,
-                  "peak_host_gib": rss}, args.out)
+                  "peak_host_gib": peak_of(stages, rss)}, args.out)
 
 
 def draw(ld, z0, G, seed):
@@ -319,18 +329,19 @@ def parallel(args):
                 np.savetxt(work / f"z{k}.txt", Z[:, k])
                 prefix = work / f"parallel-{args.engine}-{k}"
                 todo.append((engine_command(args.engine, args, work, work / f"z{k}.txt", prefix, size, check_ld),
-                             f"{prefix}.log"))
+                             f"{prefix}.log", prefix))
             start = time.perf_counter()
             with ThreadPoolExecutor(args.processes) as pool:
                 done = list(pool.map(lambda job: run_child(job[0], env, job[1]), todo))
             seconds = time.perf_counter() - start
-            failed = [log for (code, _), (_, log) in zip(done, todo) if code]
+            failed = [log for (code, _), (_, log, _) in zip(done, todo) if code]
             if failed:
                 raise SystemExit(Path(failed[0]).read_text()[-4000:])
+            peaks = [peak_of(stages_of(args.engine, prefix), rss) for (_, rss), (_, _, prefix) in zip(done, todo)]
             emit({"kind": "run", "mode": "parallel", "engine": args.label or args.engine, "device": "cpu", "p": size,
                   "G": K, "processes": args.processes, "threads": args.threads, "ld_check": check_ld, "repeat": rep,
                   "seconds": seconds, "fits_per_second": K / seconds,
-                  "peak_host_gib": max(rss for _, rss in done)}, args.out)
+                  "peak_host_gib": max(peaks)}, args.out)
 
 
 def read_pips(path):
