@@ -78,7 +78,7 @@ def gpu_state(device):
     return None
 
 
-def environment(device, args, rscript=None):
+def environment(device, args, rscript=None, susie_fast=None):
     env = {"kind": "environment", "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "host": platform.node(), "cpu": cpu_model(), "logical_cpus": os.cpu_count(), "threads": args.threads,
            "python": platform.python_version(), "torch": torch.__version__, "numpy": np.__version__,
@@ -97,6 +97,10 @@ def environment(device, args, rscript=None):
         env.update(zip(("r", "susier", "lapack", "blas"), info.splitlines()))
         if env["susier"] != "0.12.35":
             print(f"warning: {rscript} has susieR {env['susier']}, not 0.12.35", file=sys.stderr)
+    if susie_fast:
+        env["susie_fast"] = command(susie_fast, "--version")
+        if env["susie_fast"] is None:
+            raise SystemExit(f"{susie_fast} does not run")
     return env
 
 
@@ -155,32 +159,63 @@ def columns(size, G, args):
     return Z
 
 
+def run_child(cmd, env, log):
+    """Run cmd with its output in log; its exit status and its own peak resident memory in GiB (Linux)."""
+    with open(log, "w") as fh:
+        proc = subprocess.Popen(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT)
+        _, status, usage = os.wait4(proc.pid, 0)
+    proc.returncode = os.waitstatus_to_exitcode(status)
+    return proc.returncode, usage.ru_maxrss / 2**20
+
+
+def thread_env(threads):
+    return {**os.environ, **{k: str(threads) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")}}
+
+
+def engine_command(engine, args, work, z, prefix, size, check_ld=True):
+    """The command that fine-maps one region with z (a file of Z-scores) on the block in work, as susie_rss.R does."""
+    common = [str(z), str(work / "ld.f32"), str(N), "10", "0.95", str(prefix), "none", "FALSE",
+              "TRUE" if check_ld else "FALSE"]
+    if engine == "torch":
+        return [sys.executable, "-m", "susie_torch", *common, "--device", "cpu", "--threads", str(args.threads),
+                "--stats", f"{prefix}.timing.json"]
+    if engine == "r":
+        return [args.rscript, str(ROOT / "bench" / "susie_rss_timed.R"), *common]
+    table = Path(f"{prefix}.z.tsv")
+    table.write_text("z\n" + "".join(f"{float(v)!r}\n" for v in np.loadtxt(z)))
+    # susie_fast has no LD check; these options make its fit the one susie_rss.R runs, purity over all pairs
+    return [args.susie_fast, "fit", "--sumstats", str(table), "--ld", str(work / "ld.f32"), "--ld-format", "f32",
+            "--n", str(N), "--L", "10", "--coverage", "0.95", "--scaled-prior-variance", "1e-4", "--n-purity",
+            str(size), "--estimate-residual-variance", "false", "--standardize", "false", "--check-prior", "true",
+            "--susier-version", "0.12.35", "--exact", "--threads", str(args.threads), "--out", str(prefix)]
+
+
+def stages_of(engine, prefix):
+    if engine != "susie_fast":
+        return json.loads(Path(f"{prefix}.timing.json").read_text())
+    s = json.loads(Path(f"{prefix}.summary.json").read_text())
+    return {"load": {"seconds": s["seconds_read"]}, "fit": {"seconds": s["seconds_fit"]}}
+
+
 def cli(args):
     check_cache(args)
-    rscript = args.rscript if args.engine == "r" else None
-    emit(environment(torch.device("cpu"), args, rscript), args.out)
-    env = {**os.environ, **{k: str(args.threads) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
-                                                            "MKL_NUM_THREADS")}}
+    emit(environment(torch.device("cpu"), args, args.rscript if args.engine == "r" else None,
+                     args.susie_fast if args.engine == "susie_fast" else None), args.out)
+    env = thread_env(args.threads)
     for rep in range(args.first_repeat, args.first_repeat + args.repeats):
         for size in sizes(args):
             work = write_inputs(size, args)
             prefix = work / args.engine
-            common = [str(work / "z.txt"), str(work / "ld.f32"), str(N), "10", "0.95", str(prefix), "none", "FALSE",
-                      "TRUE"]
-            if args.engine == "torch":
-                cmd = [sys.executable, "-m", "susie_torch", *common, "--device", "cpu", "--threads",
-                       str(args.threads), "--stats", f"{prefix}.timing.json"]
-            else:
-                cmd = [rscript, str(ROOT / "bench" / "susie_rss_timed.R"), *common]
+            cmd = engine_command(args.engine, args, work, work / "z.txt", prefix, size)
             start = time.perf_counter()
-            done = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            code, rss = run_child(cmd, env, f"{prefix}.log")
             wall = time.perf_counter() - start
-            if done.returncode:
-                raise SystemExit(done.stderr)
-            stages = json.loads(Path(f"{prefix}.timing.json").read_text())
+            if code:
+                raise SystemExit(Path(f"{prefix}.log").read_text()[-4000:])
+            stages = stages_of(args.engine, prefix)
             emit({"kind": "run", "mode": "cli", "engine": args.label or args.engine, "device": "cpu",
                   "threads": args.threads, "p": size, "G": 1, "repeat": rep, "wall_seconds": wall, "stages": stages,
-                  "peak_host_gib": max(s["peak_host_gib"] for s in stages.values())}, args.out)
+                  "peak_host_gib": rss}, args.out)
 
 
 def draw(ld, z0, G, seed):
@@ -268,12 +303,13 @@ def batch_runs(args):
 
 
 def parallel(args):
-    """R on K regions of each block at once, in P processes of T threads, as a CPU node fine-maps many GWAS."""
+    """K regions of each block at once, in P processes of T threads, as a CPU node fine-maps many GWAS one per run."""
     check_cache(args)
-    emit(environment(torch.device("cpu"), args, args.rscript), args.out)
-    env = {**os.environ, **{k: str(args.threads) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
-                                                            "MKL_NUM_THREADS")}}
+    emit(environment(torch.device("cpu"), args, args.rscript if args.engine == "r" else None,
+                     args.susie_fast if args.engine == "susie_fast" else None), args.out)
+    env = thread_env(args.threads)
     K = args.regions or 2 * args.processes
+    check_ld = args.check_ld and args.engine != "susie_fast"
     for rep in range(args.first_repeat, args.first_repeat + args.repeats):
         for size in sizes(args):
             work = write_inputs(size, args)
@@ -281,19 +317,46 @@ def parallel(args):
             todo = []
             for k in range(K):
                 np.savetxt(work / f"z{k}.txt", Z[:, k])
-                todo.append([args.rscript, str(ROOT / "bench" / "susie_rss_timed.R"), str(work / f"z{k}.txt"),
-                             str(work / "ld.f32"), str(N), "10", "0.95", str(work / f"parallel{k}"), "none", "FALSE",
-                             "TRUE"])
+                prefix = work / f"parallel-{args.engine}-{k}"
+                todo.append((engine_command(args.engine, args, work, work / f"z{k}.txt", prefix, size, check_ld),
+                             f"{prefix}.log"))
             start = time.perf_counter()
             with ThreadPoolExecutor(args.processes) as pool:
-                done = list(pool.map(lambda cmd: subprocess.run(cmd, env=env, capture_output=True, text=True), todo))
+                done = list(pool.map(lambda job: run_child(job[0], env, job[1]), todo))
             seconds = time.perf_counter() - start
-            failed = [d.stderr for d in done if d.returncode]
+            failed = [log for (code, _), (_, log) in zip(done, todo) if code]
             if failed:
-                raise SystemExit(failed[0])
-            emit({"kind": "run", "mode": "parallel", "engine": args.label or "R", "device": "cpu", "p": size, "G": K,
-                  "processes": args.processes, "threads": args.threads, "repeat": rep, "seconds": seconds,
-                  "fits_per_second": K / seconds}, args.out)
+                raise SystemExit(Path(failed[0]).read_text()[-4000:])
+            emit({"kind": "run", "mode": "parallel", "engine": args.label or args.engine, "device": "cpu", "p": size,
+                  "G": K, "processes": args.processes, "threads": args.threads, "ld_check": check_ld, "repeat": rep,
+                  "seconds": seconds, "fits_per_second": K / seconds,
+                  "peak_host_gib": max(rss for _, rss in done)}, args.out)
+
+
+def read_pips(path):
+    """PIPs and credible-set labels of a .susie.tsv (R, susie-torch) or a susie_fast .variants.tsv."""
+    with open(path) as fh:
+        head = fh.readline().rstrip("\n").split("\t")
+        rows = [line.rstrip("\n").split("\t") for line in fh if line.strip()]
+    pip, cs = head.index("pip"), head.index("cs")
+    label = lambda v: math.nan if v == "NA" else float(v.lstrip("L"))  # noqa: E731
+    return np.array([float(r[pip]) for r in rows]), np.array([label(r[cs]) for r in rows])
+
+
+def agree(args):
+    """How far each engine's PIPs from its last `cli` run are from R's on the same inputs."""
+    print("| Variants | Engine | Largest PIP difference from R | Same variants in credible sets |")
+    print("|---:|---|---:|---|")
+    for size in sizes(args):
+        work = Path(args.work) / str(size)
+        if not (work / "r.susie.tsv").exists():
+            continue
+        rp, rc = read_pips(work / "r.susie.tsv")
+        for name, path in (("susie-torch", work / "torch.susie.tsv"), ("susie_fast", work / "susie_fast.variants.tsv")):
+            if path.exists():
+                tp, tc = read_pips(path)
+                same = np.array_equal(np.isfinite(rc), np.isfinite(tc))
+                print(f"| {size:,} | {name} | {np.abs(rp - tp).max():.2g} | {'yes' if same else 'no'} |")
 
 
 def emit(row, out):
@@ -338,9 +401,10 @@ def table(args):
         print("| Engine | Variants | Runs | Load (s) | LD check (s) | Fit (s) | Total (s) | Peak memory (GiB) |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|")
         for (engine, p), rs in sorted(groups(cli_rows, lambda r: (r["engine"], r["p"])).items()):
-            st = lambda k: median(rs, lambda r: r["stages"][k]["seconds"])  # noqa: E731
+            st = lambda k: f"{median(rs, lambda r: r['stages'][k]['seconds']):.2f}" \
+                if k in rs[0]["stages"] else "none"  # noqa: E731
             total = median(rs, lambda r: sum(s["seconds"] for s in r["stages"].values()))
-            print(f"| {engine} | {p:,} | {len(rs)} | {st('load'):.2f} | {st('ld_check'):.2f} | {st('fit'):.2f} | "
+            print(f"| {engine} | {p:,} | {len(rs)} | {st('load')} | {st('ld_check')} | {st('fit')} | "
                   f"{total:.2f} | {max(r['peak_host_gib'] for r in rs):.2f} |")
     batch_rows = [r for r in rows if r["mode"] == "batch"]
     if batch_rows:
@@ -354,19 +418,22 @@ def table(args):
                   f"{median(rs, lambda r: r['fits_per_second']):.2f} | {max(r['peak_device_gib'] for r in rs):.2f} |")
     par_rows = [r for r in rows if r["mode"] == "parallel"]
     if par_rows:
-        print("\n| Engine | Variants | Regions | Processes x threads | Runs | Seconds | Fits per second |")
-        print("|---|---:|---:|---|---:|---:|---:|")
-        key = lambda r: (r["engine"], r["p"], r["G"], r["processes"], r["threads"])  # noqa: E731
-        for (engine, p, G, P, T), rs in sorted(groups(par_rows, key).items()):
-            print(f"| {engine} | {p:,} | {G} | {P} x {T} | {len(rs)} | {median(rs, lambda r: r['seconds']):.1f} | "
-                  f"{median(rs, lambda r: r['fits_per_second']):.3f} |")
+        print("\n| Engine | Variants | Regions | Processes x threads | LD check | Runs | Seconds | Fits per second |")
+        print("|---|---:|---:|---|---|---:|---:|---:|")
+        key = lambda r: (r["engine"], r["p"], r["G"], r["processes"], r["threads"], r.get("ld_check", True))  # noqa
+        for (engine, p, G, P, T, ld), rs in sorted(groups(par_rows, key).items()):
+            print(f"| {engine} | {p:,} | {G} | {P} x {T} | {'yes' if ld else 'no'} | {len(rs)} | "
+                  f"{median(rs, lambda r: r['seconds']):.1f} | {median(rs, lambda r: r['fits_per_second']):.3f} |")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("action", choices=["prepare", "cli", "parallel", "batch", "table"])
+    ap.add_argument("action", choices=["prepare", "cli", "parallel", "batch", "agree", "table"])
     ap.add_argument("results", nargs="*", help="for table: JSON-lines files written with --out")
-    ap.add_argument("--engine", choices=["r", "torch"], default="torch")
+    ap.add_argument("--engine", choices=["r", "torch", "susie_fast"], default="torch")
+    ap.add_argument("--susie-fast", default="susie_fast", help="the susie_fast binary")
+    ap.add_argument("--check-ld", type=lambda s: s.upper() == "TRUE", default=True,
+                    help="parallel: TRUE (default) or FALSE, whether R and susie-torch run the LD check")
     ap.add_argument("--label", help="the engine's name in the table, e.g. 'R, OpenBLAS'")
     ap.add_argument("--rscript", default="Rscript")
     ap.add_argument("--threads", type=int, default=4)
@@ -389,7 +456,8 @@ def main():
     args = ap.parse_args()
     args.cache = args.cache or args.work
     Path(args.cache).mkdir(parents=True, exist_ok=True)
-    {"prepare": prepare, "cli": cli, "parallel": parallel, "batch": batch_runs, "table": table}[args.action](args)
+    {"prepare": prepare, "cli": cli, "parallel": parallel, "batch": batch_runs, "agree": agree,
+     "table": table}[args.action](args)
 
 
 if __name__ == "__main__":

@@ -10,8 +10,9 @@
 #   6 times up to 8,000 variants and 3 times at 12,000 and 16,000;
 #   many regions at once: R in one single-thread process per core, and susie-torch fitting them as one batch.
 # RSCRIPT must load susieR 0.12.35; the results record its BLAS. REFBLAS_RSCRIPT, if set, adds an R that uses
-# reference BLAS, on one thread and up to 8,000 variants (it takes 85 minutes at 16,000). Run
-# `bench/bench.py prepare --cache "$CACHE"` first.
+# reference BLAS, on one thread and up to 8,000 variants (it takes 85 minutes at 16,000). SUSIE_FAST, if set to a
+# susie_fast binary, adds it to both: it has no LD check, so it is compared on the fit alone, and R and susie-torch
+# then also run many regions without the LD check. Run `bench/bench.py prepare --cache "$CACHE"` first.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
 PYTHON=${PYTHON:-python}
@@ -32,16 +33,28 @@ for rep in 1 2 3 4 5 6; do
     --sizes "$sizes" --out "$OUT/bench-cpu.jsonl"
   "${bench[@]}" cli --first-repeat $rep --engine r --rscript "$RSCRIPT" --label R --threads "$THREADS" \
     --sizes "$sizes" --out "$OUT/bench-cpu.jsonl"
+  if [ -n "${SUSIE_FAST:-}" ]; then
+    "${bench[@]}" cli --first-repeat $rep --engine susie_fast --susie-fast "$SUSIE_FAST" --label susie_fast \
+      --threads "$THREADS" --sizes "$sizes" --out "$OUT/bench-cpu.jsonl"
+  fi
   if [ -n "${REFBLAS_RSCRIPT:-}" ]; then
     "${bench[@]}" cli --first-repeat $rep --engine r --rscript "$REFBLAS_RSCRIPT" --label "R, reference BLAS" \
       --threads 1 --sizes "${REFBLAS_SIZES:-2000,4000,8000}" --out "$OUT/bench-cpu.jsonl"
   fi
 done
+"$PYTHON" bench/bench.py agree --work "$WORK/bench-cpu" --sizes "${SIZES:-2000,4000,8000,12000,16000}" \
+  | tee "$OUT/agree.md"
 for rep in 1 2 3; do
   sizes=${PARALLEL_SIZES:-4000,12000}
   [ "$rep" -gt 1 ] && sizes=${PARALLEL_SMALL_SIZES:-4000}
-  "${bench[@]}" parallel --first-repeat $rep --rscript "$RSCRIPT" --label R --processes "$THREADS" --threads 1 \
-    --sizes "$sizes" --out "$OUT/bench-parallel.jsonl"
+  "${bench[@]}" parallel --first-repeat $rep --engine r --rscript "$RSCRIPT" --label R --processes "$THREADS" \
+    --threads 1 --sizes "$sizes" --out "$OUT/bench-parallel.jsonl"
+  if [ -n "${SUSIE_FAST:-}" ]; then
+    "${bench[@]}" parallel --first-repeat $rep --engine r --rscript "$RSCRIPT" --label R --processes "$THREADS" \
+      --threads 1 --check-ld FALSE --sizes "$sizes" --out "$OUT/bench-parallel.jsonl"
+    "${bench[@]}" parallel --first-repeat $rep --engine susie_fast --susie-fast "$SUSIE_FAST" --label susie_fast \
+      --processes "$THREADS" --threads 1 --sizes "$sizes" --out "$OUT/bench-parallel.jsonl"
+  fi
 done
 "${bench[@]}" batch --repeats 3 --device cpu --threads "$THREADS" --batches 1,8,64 --max-masked 0 --cooldown 0 \
   --sizes "${PARALLEL_SIZES:-4000,12000}" --out "$OUT/bench-batch-cpu.jsonl"
