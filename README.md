@@ -200,11 +200,34 @@ When each region has its own mask, the exact LD check repeats the eigendecomposi
 
 The exact check at 12,000 variants ran out of memory at first and was timed with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. At 16,000 variants the float64 LD check does not fit in 8 GB; the fit alone peaked at 2.1 GiB.
 
-`bench/submit_h200.sh` finds the H200 partition and GPU type with `sinfo` and submits `bench/h200.sbatch`, which has not run yet. That job runs the tests and every validation on the GPU, then fits batches of 1, 8, 64 and 256 regions at each block size (with a mask per column for batches of up to 8, in both LD check modes) and records seconds, peak GPU memory and fits per second. `python bench/bench.py table` prints the results as a table.
+### Running the benchmarks
+
+The benchmark follows the rules of [Hoefler and Belli (SC '15)](https://htor.inf.ethz.ch/publications/img/hoefler-scientific-benchmarking.pdf) for reporting performance. Every repeat runs in a fresh process; susie-torch and R alternate on the same node; each result file starts with the CPU, GPU, driver, BLAS and versions it ran on; and the figures show every run beside its median. Sizes up to 8,000 variants run 6 times, so their minimum and maximum bound the median with 95% confidence; 12,000 and 16,000 run 3 times. R gets all the job's cores, in two ways: one region with every core, and one single-thread process per core across many regions.
+
+The work is split into three jobs so that the GPU is held only while it computes. First, on any node with network access, download the five UK Biobank blocks (5.7 GB) and draw each block's Z-scores once, so every machine fits the same regions:
 
 ```bash
-GWAS2ATLAS=$HOME/gwas2atlas PYTHON=$HOME/envs/susie/bin/python bench/submit_h200.sh
+python bench/bench.py prepare --cache $SCRATCH/susie/ukbb --gwas2atlas $HOME/gwas2atlas
 ```
+
+Then submit the CPU job to a CPU partition, with an `Rscript` that loads susieR 0.12.35, and the GPU job to the H200. `bench/submit_h200.sh` finds the H200 partition and GPU type with `sinfo`. The GPU job runs the tests, the timings, the 16,000-variant comparison with susieR that an 8 GB GPU cannot hold, and the simulated regions; it starts no new repeat of the timings after 25 minutes and has a one-hour limit.
+
+```bash
+CACHE=$SCRATCH/susie/ukbb RSCRIPT=$(which Rscript) PYTHON=$HOME/envs/susie/bin/python sbatch --partition=<cpu partition> bench/cpu.sbatch
+```
+
+```bash
+CACHE=$SCRATCH/susie/ukbb PYTHON=$HOME/envs/susie/bin/python bench/submit_h200.sh
+```
+
+Results land in `cpu-results/<job>/` and `h200-results/<job>/`. The GPU and R timings therefore come from different nodes, and each file names its own. Copy their `bench-*.jsonl` files into `bench/results/`, in place of `cpu.jsonl`, which came from a 4-core VM, then draw the figures into `bench/figures/` (`pip install "susie-torch[bench]"` adds matplotlib):
+
+```bash
+python bench/plots.py
+python bench/bench.py table bench/results/*.jsonl
+```
+
+`bench/plots.py` draws five figures: seconds for one region against block size, regions per hour against how many regions share a block, the time each step takes, peak memory, and every fit's largest PIP difference from susieR.
 
 ## Licence
 
