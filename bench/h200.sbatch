@@ -19,6 +19,8 @@ WORK=${WORK:-$PWD/h200-work}
 CACHE=${CACHE:-$WORK/ukbb}
 OUT=${OUT:-$PWD/h200-results/${SLURM_JOB_ID:-local}}
 mkdir -p "$WORK" "$OUT"
+# a requeue partition can stop this job and start it again from the top; begin each attempt with no results
+rm -f "$OUT"/*.jsonl "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log
 nvidia-smi
 "$PYTHON" -c "import torch; assert torch.cuda.is_available(), 'no CUDA device'; print(torch.__version__, torch.cuda.get_device_name())"
 BATCHES=${BATCHES:-1,8,64,256,1024}
