@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=susie-torch-cpu
-#SBATCH --time=03:00:00
+#SBATCH --time=05:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --output=susie-torch-cpu-%j.out
@@ -10,7 +10,7 @@
 #   6 times up to 8,000 variants and 3 times at 12,000 and 16,000;
 #   many regions at once: R in one single-thread process per core, and susie-torch fitting them as one batch.
 # RSCRIPT must load susieR 0.12.35; the results record its BLAS. REFBLAS_RSCRIPT, if set, adds an R that uses
-# reference BLAS, on one thread and up to 8,000 variants (it takes 85 minutes at 16,000). SUSIE_FAST, if set to a
+# reference BLAS, on one thread, 3 times up to 8,000 variants (it takes 85 minutes at 16,000). SUSIE_FAST, if set to a
 # susie_fast binary, adds it to both: it has no LD check, so it is compared on the fit alone, and R and susie-torch
 # then also run many regions without the LD check. Run `bench/bench.py prepare --cache "$CACHE"` first.
 set -euo pipefail
@@ -37,7 +37,7 @@ for rep in 1 2 3 4 5 6; do
     "${bench[@]}" cli --first-repeat $rep --engine susie_fast --susie-fast "$SUSIE_FAST" --label susie_fast \
       --threads "$THREADS" --sizes "$sizes" --out "$OUT/bench-cpu.jsonl"
   fi
-  if [ -n "${REFBLAS_RSCRIPT:-}" ]; then
+  if [ -n "${REFBLAS_RSCRIPT:-}" ] && [ "$rep" -le 3 ]; then
     "${bench[@]}" cli --first-repeat $rep --engine r --rscript "$REFBLAS_RSCRIPT" --label "R, reference BLAS" \
       --threads 1 --sizes "${REFBLAS_SIZES:-2000,4000,8000}" --out "$OUT/bench-cpu.jsonl"
   fi
