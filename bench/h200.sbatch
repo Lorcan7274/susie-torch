@@ -4,11 +4,12 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --output=susie-torch-h200-%j.out
-# The GPU half of the benchmark, sized for a short slot: the tests, the timings, the 16,000-variant float64 comparison
-# an 8 GB GPU cannot hold, and the simulated regions against susieR. Each repeat of the timings is a fresh process;
+# The GPU half of the benchmark, sized for a short slot: the tests; the timings, for batches of 1 to 1,024 regions
+# (BATCHES), with eigendecomposition and matrix product timed alone too; the 16,000-variant float64 comparison an
+# 8 GB GPU cannot hold; and the simulated regions against susieR. Each repeat of the timings is a fresh process;
 # sizes up to 8,000 run 6 times and 12,000 and 16,000 run 3 times, and no repeat starts after MINUTES (25) minutes.
-# FULL=1 adds every other comparison in the README. Run `bench/bench.py prepare --cache "$CACHE"` first, on a CPU
-# node, so no GPU time goes on downloads. Submit with bench/submit_h200.sh, or run it with bash on a GPU node.
+# FULL=1 adds every other comparison in the README. bench/run_cluster.sh submits it after its prepare job; on its
+# own, run `bench/bench.py prepare --cache "$CACHE" --batches 1,8,64,256,1024` first, then bench/submit_h200.sh.
 # Needs PYTHON with susie-torch[validate,test] and a CUDA build of torch.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
@@ -20,7 +21,8 @@ OUT=${OUT:-$PWD/h200-results/${SLURM_JOB_ID:-local}}
 mkdir -p "$WORK" "$OUT"
 nvidia-smi
 "$PYTHON" -c "import torch; assert torch.cuda.is_available(), 'no CUDA device'; print(torch.__version__, torch.cuda.get_device_name())"
-"$PYTHON" bench/bench.py prepare --cache "$CACHE" --work "$WORK/bench" --no-download
+BATCHES=${BATCHES:-1,8,64,256,1024}
+"$PYTHON" bench/bench.py prepare --cache "$CACHE" --work "$WORK/bench" --no-download --batches "$BATCHES"
 
 "$PYTHON" -m pytest -q -rs tests | tee "$OUT/tests.txt"
 
@@ -33,8 +35,10 @@ for rep in 1 2 3 4 5 6; do
   sizes=2000,4000,8000,12000,16000
   [ "$rep" -gt 3 ] && sizes=2000,4000,8000
   "$PYTHON" bench/bench.py batch --cache "$CACHE" --work "$WORK/bench" --no-download --sizes $sizes --repeats 1 \
-    --first-repeat "$rep" --out "$OUT/bench-gpu.jsonl" >> "$OUT/bench-gpu.log"
+    --first-repeat "$rep" --batches "$BATCHES" --out "$OUT/bench-gpu.jsonl" >> "$OUT/bench-gpu.log"
 done
+"$PYTHON" bench/bench.py kernels --cache "$CACHE" --work "$WORK/bench" --no-download --repeats 3 \
+  --out "$OUT/bench-kernels.jsonl" >> "$OUT/bench-gpu.log"
 "$PYTHON" bench/bench.py table "$OUT/bench-gpu.jsonl" | tee "$OUT/bench-gpu.md"
 
 for mode in exact approx; do
