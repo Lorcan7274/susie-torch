@@ -204,30 +204,44 @@ The exact check at 12,000 variants ran out of memory at first and was timed with
 
 The benchmark follows the rules of [Hoefler and Belli (SC '15)](https://htor.inf.ethz.ch/publications/img/hoefler-scientific-benchmarking.pdf) for reporting performance. Every repeat runs in a fresh process; susie-torch and R alternate on the same node; each result file starts with the CPU, GPU, driver, BLAS and versions it ran on; and the figures show every run beside its median. Sizes up to 8,000 variants run 6 times, so their minimum and maximum bound the median with 95% confidence; 12,000 and 16,000 run 3 times. R gets all the job's cores, in two ways: one region with every core, and one single-thread process per core across many regions.
 
-The work is split into three jobs so that the GPU is held only while it computes. First, on any node with network access, download the five UK Biobank blocks (5.7 GB) and draw each block's Z-scores once, so every machine fits the same regions:
+Everything runs on a Slurm cluster from one command, in four jobs, so that the GPU is held only while it computes. A prepare job on a CPU node downloads the five UK Biobank blocks (5.7 GB) and draws each block's Z-scores once, so every machine fits the same regions. Once it succeeds, the CPU job and the H200 job start side by side; when both have ended, a collect job draws the figures and packs the run into one archive.
+
+The CPU job runs susie_rss.R, susie-torch's command line and, where `SUSIE_FAST` names a [susie_fast](https://github.com/fast-genetics/susie_fast) binary, susie_fast, on the same node with all of the job's cores. susie_fast is a Rust rewrite of `susie_rss()` built to give susieR's numbers. It has no LD check, so it is compared on the fit alone, with the options that make its fit the one `susie_rss.R` runs. On one region it used one core whatever `--threads` said, since it spreads its work across regions, so the job also runs R and susie_fast one region per core. `bench.py agree` checks that each engine's PIPs match R's on the benchmark regions. Each run records its wall time, its CPU time and its own peak memory.
+
+The H200 job runs the tests; the timings, for batches of 1 to 1,024 regions with eigendecomposition and matrix product timed alone too; the 16,000-variant comparison with susieR that an 8 GB GPU cannot hold; and the simulated regions. Its GPU times include reading the block from disk and copying it to the device. It starts no new repeat of the timings after 25 minutes and has a one-hour limit.
+
+Once, on a login node, after loading Python and R (on FASRC, `module load python R`):
 
 ```bash
-python bench/bench.py prepare --cache $SCRATCH/susie/ukbb --gwas2atlas $HOME/gwas2atlas
+bench/setup_cluster.sh
 ```
 
-Then submit the CPU job to a CPU partition, with an `Rscript` that loads susieR 0.12.35, and the GPU job to the H200. Setting `SUSIE_FAST` to a [susie_fast](https://github.com/fast-genetics/susie_fast) binary adds a second baseline: a Rust rewrite of `susie_rss()` built to give susieR's numbers. It has no LD check, so it is compared on the fit alone, with the options that make its fit the one `susie_rss.R` runs. On one region it used one core whatever `--threads` said, since it spreads work across regions, so the job also runs it one region per core. `bench.py agree` checks that each engine's PIPs match R's on the benchmark regions. `bench/submit_h200.sh` finds the H200 partition and GPU type with `sinfo`. The GPU job runs the tests, the timings, the 16,000-variant comparison with susieR that an 8 GB GPU cannot hold, and the simulated regions; it starts no new repeat of the timings after 25 minutes and has a one-hour limit.
+It prints the four variables the run needs. To see whether an H200 is free, and when Slurm would start the GPU job:
 
 ```bash
-CACHE=$SCRATCH/susie/ukbb RSCRIPT=$(which Rscript) SUSIE_FAST=$HOME/bin/susie_fast PYTHON=$HOME/envs/susie/bin/python sbatch --partition=<cpu partition> bench/cpu.sbatch
+bench/check_h200.sh
 ```
+
+Then start the run:
 
 ```bash
-CACHE=$SCRATCH/susie/ukbb PYTHON=$HOME/envs/susie/bin/python bench/submit_h200.sh
+CPU_PARTITION=<a CPU partition> RUN=$SCRATCH/susie-bench/run1 CACHE=$SCRATCH/susie-bench/ukbb bench/run_cluster.sh
 ```
 
-Results land in `cpu-results/<job>/` and `h200-results/<job>/`. The GPU and R timings therefore come from different nodes, and each file names its own. Copy their `bench-*.jsonl` files into `bench/results/`, in place of `cpu.jsonl` and `susie_fast.jsonl`, which came from a 4-core VM, then draw the figures into `bench/figures/` (`pip install "susie-torch[bench]"` adds seaborn):
+When `squeue -u $USER` shows nothing left, the figures, tables and raw results are in `$RUN.tar.gz`. To redraw the figures elsewhere, `pip install "susie-torch[bench]"` adds seaborn:
 
 ```bash
-python bench/plots.py
-python bench/bench.py table bench/results/*.jsonl
+python bench/plots.py run1/cpu/bench-*.jsonl run1/h200/bench-*.jsonl --h200-validation run1/h200
+python bench/bench.py table run1/cpu/bench-*.jsonl run1/h200/bench-*.jsonl
 ```
 
-`bench/plots.py` draws three figures. `speed.svg` plots seconds for one region against block size, for the whole run and for the fit alone, and regions per hour against how many regions share a block, with and without the LD check. `breakdown.svg` splits one region's time into steps and plots peak memory. `accuracy.svg` shows every fit's largest PIP difference from susieR.
+`bench/plots.py` draws five figures:
+
+- **`headline.svg`:** seconds for one region and regions per hour, as bars against the fastest R.
+- **`speed.svg`:** seconds against block size, for the whole run and the fit alone, and regions per hour against how many regions share a block, with and without the LD check.
+- **`breakdown.svg`:** one region's time by step, and peak memory.
+- **`kernels.svg`:** eigendecomposition alone, and the matrix-product rate against the device's float64 peak.
+- **`accuracy.svg`:** every fit's largest PIP difference from susieR.
 
 ## Licence
 

@@ -80,16 +80,21 @@ def look(name):
 
 
 def frame(rows):
-    """One row per run: engine, block size, batch size and the seconds of each step."""
+    """One row per run: engine, block size, batch size and the seconds of each step. A GPU run's load includes
+    reading the block from disk and copying it to the device, which the harness times once per block."""
     out = []
     for r in rows:
         st = r.get("stages", {})
         sec = {k: st[k]["seconds"] if k in st else math.nan for k in STAGES}
+        extra = (r.get("read_seconds") or 0) + (r.get("load_seconds") or 0) if r["mode"] == "batch" else 0.0
+        sec["load"] = (0.0 if math.isnan(sec["load"]) else sec["load"]) + extra
+        seconds = r.get("seconds", math.nan) + extra
         out.append({"engine": series(r), "mode": r["mode"], "p": r["p"], "G": r["G"], "masks": r.get("masks", "none"),
                     "ld_check": r.get("ld_check", True) if r["mode"] == "parallel" else "ld_check" in st,
-                    **sec, "whole": sum(s["seconds"] for s in st.values()) if "ld_check" in st else math.nan,
-                    "seconds": r.get("seconds", math.nan), "fps": r.get("fits_per_second", math.nan),
-                    "processes": r.get("processes", 1),
+                    **sec, "whole": sum(sec[k] for k in STAGES) if "ld_check" in st else math.nan,
+                    "seconds": seconds,
+                    "fps": r["G"] / seconds if r["mode"] == "batch" else r.get("fits_per_second", math.nan),
+                    "cpu_seconds": r.get("cpu_seconds", math.nan), "processes": r.get("processes", 1),
                     "peak": r.get("peak_host_gib") or r.get("peak_device_gib")})
     return pd.DataFrame(out)
 
@@ -148,7 +153,7 @@ def save(fig, out, name):
     plt.close(fig)
 
 
-def speed(df, out, size):
+def speed(df, out, size, oom):
     one = one_region(df)
     if one.empty:
         return
@@ -192,7 +197,11 @@ def speed(df, out, size):
                     if secs.notna().any():
                         refs.append((3600 / secs.median(), name, f"{name}, one run at a time"))
             references(ax, refs, G[0])
-            log_axes(ax, G, "Regions per hour", "Regions sharing the block")
+            failed = oom[(oom["p"] == size) & (oom["masks"] == "none")]
+            log_axes(ax, sorted(set(G) | set(failed["G"])), "Regions per hour", "Regions sharing the block")
+            for _, f in failed.iterrows():
+                ax.annotate("out of\nmemory", (f["G"], 0.97), xycoords=("data", "axes fraction"), ha="center",
+                            va="top", fontsize=7.5, color=look(f["engine"])[0])
             ax.set_xlim(G[0] / 1.6, G[-1] * 1.6)
             letter(ax, f"{'cd'[col]}   {size:,} variants, {title}")
 
@@ -203,6 +212,72 @@ def speed(df, out, size):
     sns.despine(fig)
     fig.tight_layout(h_pad=2.2, w_pad=2.0)
     save(fig, out, "speed")
+
+
+def bars(ax, items, unit, better, base):
+    """Horizontal bars, best first, each labelled with its value and its factor against base; a bar far longer
+    than the rest is cut at the axis edge and its label starts with an ellipsis."""
+    items = sorted(items, key=lambda i: i[1], reverse=better == "higher")
+    values = [v for _, v in items]
+    rest = sorted(values)[-2] if len(values) > 1 else values[0]
+    edge = max(values) if max(values) <= 3 * rest else 1.6 * rest
+    ref = dict(items).get(base)
+    for i, (name, v) in enumerate(items):
+        ax.barh(i, min(v, edge), height=0.6, color=look(name)[0], edgecolor="white", linewidth=1.0)
+        text = (f"{v:,.0f}" if v >= 10 else f"{v:.2g}") + f" {unit}"
+        if ref and name != base:
+            factor = v / ref if better == "higher" else ref / v
+            text += f"   {factor:,.1f}× faster" if factor >= 1 else f"   {1 / factor:,.1f}× slower"
+        ax.annotate(("… " if v > edge else "") + text, (min(v, edge), i), xytext=(5, 0), textcoords="offset points",
+                    va="center", fontsize=9, color=INK)
+    ax.set_yticks(range(len(items)), [n for n, _ in items])
+    ax.invert_yaxis()
+    ax.set_xlim(0, edge * 1.45)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", visible=True)
+    ax.tick_params(axis="y", length=0, labelsize=9.5, labelcolor=INK)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,g}"))
+
+
+def headline(df, out, size, batch_size):
+    """Two numbers per engine: seconds for one region, and regions per hour when many share a block."""
+    one = one_region(df).dropna(subset=["whole"])
+    sizes = [p for p in sorted(one["p"].unique(), reverse=True) if one[one["p"] == p]["engine"].nunique() > 1]
+    if not sizes:
+        return
+    size = size if size in sizes else sizes[0]
+    at = one[one["p"] == size].groupby("engine")["whole"].median()
+    rate = {}
+    for name, part in df[(df["mode"] == "batch") & (df["masks"] == "none") & (df["p"] == batch_size)].groupby(
+            "engine"):
+        best = part.groupby("G")["fps"].median()
+        rate[f"{name}, batches of {int(best.idxmax()):,}"] = (name, 3600 * best.max())
+    for (name, P), part in df[(df["mode"] == "parallel") & (df["p"] == batch_size) & df["ld_check"].astype(bool)
+                              ].groupby(["engine", "processes"]):
+        rate[f"{name}, {int(P)} runs at once"] = (name, 3600 * part["fps"].median())
+    for name, part in df[(df["mode"] == "cli") & (df["p"] == batch_size)].groupby("engine"):
+        if part["whole"].notna().any() and not any(n == name for n, _ in rate.values()):
+            rate[f"{name}, one run at a time"] = (name, 3600 / part["whole"].median())
+    heights = [0.42 * len(at) + 0.9] + ([0.42 * len(rate) + 0.9] if rate else [])
+    fig, axes = plt.subplots(len(heights), 1, figsize=(8.4, sum(heights) + 0.3), squeeze=False,
+                             gridspec_kw={"height_ratios": heights})
+    ax = axes[0][0]
+    r_fast = min((n for n in at.index if n.startswith("R")), key=at.get, default=None)
+    bars(ax, list(at.items()), "s", "lower", r_fast)
+    ax.set_xlabel("Seconds, median of runs")
+    letter(ax, f"a   One region of {size:,} variants: load, LD check and fit, against the fastest R")
+    if rate:
+        bx = axes[1][0]
+        for label, (name, _) in rate.items():
+            ENGINES.setdefault(label, look(name))
+        named = {label: v for label, (_, v) in rate.items()}
+        r_best = max((label for label in named if label.startswith("R")), key=named.get, default=None)
+        bars(bx, list(named.items()), "per hour", "higher", r_best)
+        bx.set_xlabel("Regions per hour, median of runs")
+        letter(bx, f"b   Many regions sharing one {batch_size:,}-variant block, against R's best")
+    sns.despine(fig, left=True)
+    fig.tight_layout(h_pad=1.5)
+    save(fig, out, "headline")
 
 
 def breakdown(df, out, size):
@@ -250,42 +325,45 @@ def breakdown(df, out, size):
     save(fig, out, "breakdown")
 
 
-ACCURACY = [  # file stem, comparison, precision, device
-    ("sim-refblas-cpu-float64", "Simulated regions, susieR 0.12.35, reference BLAS", "float64", "CPU"),
-    ("sim-openblas-cpu-float64", "Simulated regions, susieR 0.12.35, OpenBLAS", "float64", "CPU"),
-    ("sim-susier0142-cpu-float64", "Simulated regions, susieR 0.14.2", "float64", "CPU"),
-    ("batch-cpu-float64", "Masked columns fitted in batches", "float64", "CPU"),
-    ("sim-refblas-cuda-float64", "Simulated regions, susieR 0.12.35, reference BLAS", "float64", "GPU"),
-    ("sim-openblas-cuda-float64", "Simulated regions, susieR 0.12.35, OpenBLAS", "float64", "GPU"),
-    ("sim-susier0142-cuda-float64", "Simulated regions, susieR 0.14.2", "float64", "GPU"),
-    ("batch-cuda-float64", "Masked columns fitted in batches", "float64", "GPU"),
-    ("sim-refblas-cpu-float32", "Simulated regions, susieR 0.12.35, reference BLAS", "float32", "CPU"),
-    ("batch-cpu-float32", "Masked columns fitted in batches", "float32", "CPU"),
-    ("sim-refblas-cuda-float32", "Simulated regions, susieR 0.12.35, reference BLAS", "float32", "GPU"),
-    ("batch-cuda-float32", "Masked columns fitted in batches", "float32", "GPU"),
+COMPARISONS = [  # file-name prefix, row of the figure
+    ("sim-refblas", "Simulated regions, susieR 0.12.35, reference BLAS"),
+    ("sim-openblas", "Simulated regions, susieR 0.12.35, OpenBLAS"),
+    ("sim-susier0142", "Simulated regions, susieR 0.14.2"),
+    ("batch", "Masked columns fitted in batches"),
 ]
 FLOOR = 1e-16
 
 
-def accuracy(results, out, gpu_name):
+def validation_rows(folder, gpu):
+    """Each fit's largest PIP difference in the comparison files of folder; cuda files are the GPU named gpu's."""
     recs = []
-    for stem, comparison, precision, device in ACCURACY:
-        path = results / f"{stem}.jsonl"
-        if path.exists():
-            for line in path.read_text().splitlines():
-                d = json.loads(line).get("max_dpip")
-                if d is not None:
-                    recs.append({"comparison": comparison, "precision": precision, "device": device,
-                                 "dpip": max(d, FLOOR)})
-    if not recs:
+    for path in sorted(Path(folder).glob("*.jsonl")):
+        stem = path.stem
+        if "run-as" in stem or "approx" in stem or ("cpu" not in stem and "cuda" not in stem):
+            continue
+        row = next((label for prefix, label in COMPARISONS if stem.startswith(prefix)), None)
+        if row is None or not path.read_text().strip():
+            continue
+        precision = "float32" if "float32" in stem else "float64"
+        device = "susie-torch, CPU" if "-cpu-" in stem else f"susie-torch, {gpu}"
+        for line in path.read_text().splitlines():
+            d = json.loads(line).get("max_dpip") if line.strip() else None
+            if d is not None:
+                recs.append({"comparison": row, "precision": precision, "device": device, "dpip": max(d, FLOOR)})
+    return recs
+
+
+def accuracy(sources, out):
+    df = pd.DataFrame([r for folder, gpu in sources for r in validation_rows(folder, gpu)])
+    if df.empty:
         return
-    df = pd.DataFrame(recs)
-    rows = list(dict.fromkeys(c for _, c, _, _ in ACCURACY))
-    palette = {"CPU": look("susie-torch, CPU")[0], "GPU": look(f"susie-torch, {gpu_name}")[0]}
-    fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.4), sharey=True)
+    rows = [label for _, label in COMPARISONS]
+    devices = [d for d in ENGINES if d in set(df["device"])]
+    palette = {d: look(d)[0] for d in devices}
+    fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.0 + 0.25 * len(devices)), sharey=True)
     for ax, precision, tag in zip(axes, ("float64", "float32"), "ab"):
         sns.stripplot(data=df[df["precision"] == precision], x="dpip", y="comparison", hue="device", order=rows,
-                      hue_order=["CPU", "GPU"], palette=palette, dodge=True, jitter=0.28, size=2.6, alpha=0.6,
+                      hue_order=devices, palette=palette, dodge=True, jitter=0.28, size=2.6, alpha=0.6,
                       log_scale=True, ax=ax, legend=tag == "a")
         ax.axvline(1e-6, color=INK, linewidth=0.9)
         ax.annotate("criterion, 1e-6", (1e-6, -0.62), xytext=(-3, 0), textcoords="offset points", ha="right",
@@ -304,38 +382,93 @@ def accuracy(results, out, gpu_name):
         ax.grid(axis="y", visible=False)
         ax.grid(axis="x", visible=True)
         ax.tick_params(axis="y", length=0)
-        n = (df["precision"] == precision).sum()
-        letter(ax, f"{tag}   {precision}, {n:,} fits")
+        letter(ax, f"{tag}   {precision}, {(df['precision'] == precision).sum():,} fits")
     handles, labels = axes[0].get_legend_handles_labels()
     axes[0].get_legend().remove()
-    fig.legend(handles, ["susie-torch, CPU" if lab == "CPU" else f"susie-torch, {gpu_name}" for lab in labels],
-               loc="lower center", bbox_to_anchor=(0.6, -0.1), ncol=2, markerscale=2.2, handletextpad=0.2)
+    fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.6, -0.1), ncol=len(devices), markerscale=2.2,
+               handletextpad=0.2)
     sns.despine(fig, left=True)
     fig.tight_layout(w_pad=1.5)
     save(fig, out, "accuracy")
+
+
+PEAKS = {"H200": [(67, "FP64 tensor-core peak"), (34, "FP64 peak")]}
+
+
+def kernel_rows(paths):
+    out = []
+    for path in paths:
+        for line in Path(path).read_text().splitlines():
+            r = json.loads(line) if line.strip() else {}
+            if r.get("kind") == "kernel":
+                out.append({"engine": series({"mode": "batch", "device": r["device"]}), "p": r["p"],
+                            "eigh": r["eigh_seconds"], "tflops": r["gemm_tflops"]})
+    return pd.DataFrame(out)
+
+
+def kernels(df, out):
+    """eigh alone and the device's float64 matrix-product rate, against its peak where it is published."""
+    if df.empty:
+        return
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(9.2, 3.8))
+    names = order(df["engine"])
+    lines(ax, df, "p", "eigh", names)
+    log_axes(ax, df["p"], "Seconds", "Variants in the LD block")
+    letter(ax, "a   Eigendecomposition alone, float64")
+    lines(bx, df, "p", "tflops", names)
+    log_axes(bx, df["p"], "TFLOP/s", "Matrix size")
+    for name in names:
+        for key, peaks in PEAKS.items():
+            if key in name:
+                for value, text in peaks:
+                    bx.axhline(value, color=look(name)[0], linewidth=0.9, alpha=0.7)
+                    bx.annotate(f"{text}, {value} TFLOP/s", (df["p"].min(), value), xytext=(2, 2),
+                                textcoords="offset points", fontsize=8.5, color=INK2)
+    letter(bx, "b   Matrix product, float64")
+    handles = [plt.Line2D([], [], color=look(n)[0], marker=look(n)[1], markeredgecolor="white", label=n)
+               for n in names]
+    fig.legend(handles=handles, loc="lower center", ncol=len(handles), bbox_to_anchor=(0.5, -0.08))
+    sns.despine(fig)
+    fig.tight_layout(w_pad=2.5)
+    save(fig, out, "kernels")
+
+
+def out_of_memory(paths):
+    rows = []
+    for path in paths:
+        for line in Path(path).read_text().splitlines():
+            r = json.loads(line) if line.strip() else {}
+            if r.get("kind") == "out_of_memory":
+                rows.append({"engine": series(r), "p": r["p"], "G": r["G"], "masks": r["masks"]})
+    return pd.DataFrame(rows, columns=["engine", "p", "G", "masks"])
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("results", nargs="*", help="benchmark JSON-lines files (default: bench/results/*.jsonl)")
     ap.add_argument("--validation", default=str(ROOT / "validation" / "results"))
+    ap.add_argument("--validation-gpu", default="RTX 4070 Laptop", help="the GPU the --validation results came from")
+    ap.add_argument("--h200-validation", help="a folder of comparison results from the H200 job")
     ap.add_argument("--out", default=str(ROOT / "bench" / "figures"))
-    ap.add_argument("--size", type=int, default=12000, help="block size of the batch and breakdown panels")
-    ap.add_argument("--validation-gpu", default="RTX 4070 Laptop", help="the GPU the validation results came from")
+    ap.add_argument("--size", type=int, default=16000, help="block size of the one-region headline")
+    ap.add_argument("--batch-size", type=int, default=12000, help="block size of the batch panels and breakdown")
     ap.add_argument("--format", choices=["svg", "png", "pdf"], default="svg")
     args = ap.parse_args()
     FORMAT[0] = args.format
     style()
-    files = args.results or sorted(glob.glob(str(ROOT / "bench" / "results" / "*.jsonl")))
-    rows = load_rows([f for f in files if not Path(f).name.startswith("ld-schur")])
+    files = [f for f in (args.results or sorted(glob.glob(str(ROOT / "bench" / "results" / "*.jsonl"))))
+             if not Path(f).name.startswith("ld-schur")]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for old in ("latency", "throughput", "stages", "memory"):
-        (out / f"{old}.{args.format}").unlink(missing_ok=True)
-    df = frame(rows)
-    speed(df, out, args.size)
-    breakdown(df, out, args.size)
-    accuracy(Path(args.validation), out, args.validation_gpu)
+    df = frame(load_rows(files))
+    headline(df, out, args.size, args.batch_size)
+    speed(df, out, args.batch_size, out_of_memory(files))
+    breakdown(df, out, args.batch_size)
+    kernels(kernel_rows(files), out)
+    sources = [(args.validation, args.validation_gpu)]
+    if args.h200_validation:
+        sources.append((args.h200_validation, "H200"))
+    accuracy(sources, out)
     print("\n".join(str(p) for p in sorted(out.glob(f"*.{args.format}"))))
 
 
