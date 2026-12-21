@@ -1,7 +1,7 @@
 #!/bin/bash
 # Shows whether an H200 is free: the partitions that have them, each node's state and GPUs in use, the queue, and
-# when Slurm would start the GPU job if it were submitted now (sbatch --test-only submits nothing), on H200_NODE
-# alone if that is set.
+# when Slurm would start the GPU job if it were submitted now (sbatch --test-only submits nothing), keeping off the
+# nodes in H200_EXCLUDE if that is set.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 echo "== Partitions with H200s (partition, GPUs per node, availability, nodes, state)"
@@ -19,5 +19,5 @@ echo "== Your jobs"
 squeue -h -u "${USER:-$(whoami)}" -o "%10i %20j %10P %8T %10M %R"
 echo
 echo "== When the GPU job would start if submitted now"
-sbatch --test-only --partition "$partition" --gres "${gres}:1" ${H200_NODE:+--nodelist "$H200_NODE"} \
+sbatch --test-only --partition "$partition" --gres "${gres}:1" ${H200_EXCLUDE:+--exclude "$H200_EXCLUDE"} \
   bench/h200.sbatch 2>&1 | tail -1
