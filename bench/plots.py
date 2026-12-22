@@ -149,6 +149,37 @@ def letter(ax, text):
     ax.set_title(text, loc="left", fontsize=11, fontweight="bold", pad=8)
 
 
+# Titles state each panel's finding, worked out from the data drawn under them, so they cannot disagree with it.
+def who(name):
+    """How an engine is named in a title."""
+    if name.startswith("susie-torch, "):
+        device = name.split(", ", 1)[1]
+        return "susie-torch on the CPU" if device == "CPU" else f"the {device}"
+    return name
+
+
+def cap(text):
+    return text[:1].upper() + text[1:]
+
+
+def number(v):
+    return f"{v:,.0f}" if v >= 10 else f"{v:.1f}" if v >= 1 else f"{v:.2f}"
+
+
+def ceil_1sf(x):
+    """x rounded up to one significant figure, as 3e-8."""
+    e = math.floor(math.log10(x))
+    m = math.ceil(x / 10**e - 1e-9)
+    return f"{1 if m == 10 else m}e{e + 1 if m == 10 else e}".replace("e-0", "e-")
+
+
+def leader(medians):
+    """The engine with the lowest value at every x, or None; medians is indexed by (engine, x)."""
+    best = medians.groupby(level=1).idxmin()
+    names = {name for name, _ in best}
+    return names.pop() if len(names) == 1 else None
+
+
 def save(fig, out, name):
     fig.savefig(out / f"{name}.{FORMAT[0]}")
     plt.close(fig)
@@ -168,11 +199,17 @@ def speed(df, out, size, oom):
     ax = axes[0][0]
     lines(ax, one.dropna(subset=["whole"]), "p", "whole", names)
     log_axes(ax, one["p"], "Seconds", "Variants in the LD block")
-    letter(ax, "a   One region: load, LD check and fit")
+    best = leader(one.dropna(subset=["whole"]).groupby(["engine", "p"])["whole"].median())
+    letter(ax, f"a   {cap(who(best))} is fastest at every block size" if best else
+           "a   Time per region grows with block size")
     ax = axes[0][1]
     lines(ax, one, "p", "fit", names)
     log_axes(ax, one["p"], "Seconds", "Variants in the LD block")
-    letter(ax, "b   One region: the fit alone")
+    fits = one.groupby(["engine", "p"])["fit"].median()
+    best = fits.xs(one["p"].max(), level=1).idxmin()
+    lo, hi = fits.xs(best, level=0).min(), fits.xs(best, level=0).max()
+    letter(ax, f"b   {cap(who(best))} fits every block in {number(lo)} to {number(hi)} s"
+           if hi < 1 else "b   The fit's time depends on the iterations a region needs")
 
     if size:
         here = batched[batched["p"] == size].assign(whole_rate=lambda d: 3600 * d["G"] / d["seconds"],
@@ -204,7 +241,16 @@ def speed(df, out, size, oom):
                 ax.annotate("out of\nmemory", (f["G"], 0.97), xycoords=("data", "axes fraction"), ha="center",
                             va="top", fontsize=7.5, color=look(f["engine"])[0])
             ax.set_xlim(G[0] / 1.6, G[-1] * 1.6)
-            letter(ax, f"{'cd'[col]}   {size:,} variants, {title}")
+            rates = here.groupby(["engine", "G"])[y].median()
+            top = rates.xs(max(G), level=1).idxmax()
+            if with_ld:
+                text = f"With the LD check, batches reach {rates[(top, max(G))]:,.0f} an hour"
+            else:
+                floor = max([r for r, _, _ in refs], default=0)
+                leads = leader(-rates) == top and rates.xs(top, level=0).min() > floor
+                text = (f"Without it, {who(top)} leads at every batch size" if leads else
+                        "Without it, batching still raises the rate")
+            letter(ax, f"{'cd'[col]}   {text}")
 
     handles = [plt.Line2D([], [], color=look(n)[0], marker=look(n)[1], markeredgecolor="white", label=n)
                for n in names]
@@ -270,9 +316,8 @@ def headline(df, out, size, batch_size):
     r_fast = min((n for n in at.index if n.startswith("R")), key=at.get, default=None)
     bars(ax, list(at.items()), "s", "lower", r_fast)
     ax.set_xlabel("Seconds, median of runs")
-    letter(ax, f"a   One region of {size:,} variants: load, LD check and fit, against the fastest R")
-    titles = {True: f"Many regions sharing one {batch_size:,}-variant block, LD check and fit, against R's best",
-              False: "The same regions, the fit alone, against R's best"}
+    best = at.idxmin()
+    letter(ax, f"a   {cap(who(best))} fits a {size:,}-variant region in {number(at[best])} s")
     for i, (checked, rate) in enumerate((k, v) for k, v in rates.items() if v):
         bx = axes[i + 1][0]
         for label, (name, _) in rate.items():
@@ -281,7 +326,14 @@ def headline(df, out, size, batch_size):
         r_best = max((label for label in named if label.startswith("R")), key=named.get, default=None)
         bars(bx, list(named.items()), "per hour", "higher", r_best)
         bx.set_xlabel("Regions per hour, median of runs")
-        letter(bx, f"{'bc'[i]}   {titles[checked]}")
+        top = max(named, key=named.get)
+        factor = f"{named[top] / named[r_best]:,.0f}×" if r_best else None
+        if checked:
+            text = (f"On a shared {batch_size:,}-variant block, {who(rate[top][0])} reaches {factor} R's best rate"
+                    if factor else f"Regions per hour on a shared {batch_size:,}-variant block")
+        else:
+            text = f"Without the LD check, the lead is still {factor}" if factor else "Without the LD check"
+        letter(bx, f"{'bc'[i]}   {text}")
     sns.despine(fig, left=True)
     fig.tight_layout(h_pad=1.5)
     save(fig, out, "headline")
@@ -308,13 +360,14 @@ def breakdown(df, out, size):
                     textcoords="offset points", va="center", fontsize=8.5, color=INK)
     ax.set_yticks(range(len(med)), med.index)
     ax.invert_yaxis()
-    ax.set(xlabel="Seconds (median)", ylabel="")
+    ax.set(xlabel=f"Seconds for one {size:,}-variant region (median)", ylabel="")
     ax.grid(axis="y", visible=False)
     ax.grid(axis="x", visible=True)
     ax.tick_params(axis="y", length=0)
     ax.set_xlim(0, left.max() * 1.32)
     ax.legend(loc="center right", fontsize=8.5, handlelength=1.2)
-    letter(ax, f"a   Where the time goes, {size:,} variants")
+    share = (med["ld_check"] / med.sum(axis=1)).dropna()
+    letter(ax, "a   The LD check takes most of each run" if (share > 0.5).all() else "a   Time by step")
 
     for name in order(one["engine"]):
         part = one[one["engine"] == name].groupby("p")["peak"].max()
@@ -322,7 +375,8 @@ def breakdown(df, out, size):
         bx.plot(part.index, part.values, color=color, marker=mark, markeredgecolor="white", markeredgewidth=0.6,
                 label=name)
     log_axes(bx, one["p"], "Peak memory (GiB)", "Variants in the LD block")
-    letter(bx, "b   Peak memory, one region")
+    top = one[one["p"] == one["p"].max()]["peak"].max()
+    letter(bx, f"b   Every engine needs under {math.ceil(top)} GiB")
     handles, labels = bx.get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=math.ceil(len(handles) / math.ceil(len(handles) / 5)),
                bbox_to_anchor=(0.5, -0.1), columnspacing=1.6)
@@ -389,7 +443,10 @@ def accuracy(sources, out):
         ax.grid(axis="y", visible=False)
         ax.grid(axis="x", visible=True)
         ax.tick_params(axis="y", length=0)
-        letter(ax, f"{tag}   {precision}, {(df['precision'] == precision).sum():,} fits")
+        d = df.loc[df["precision"] == precision, "dpip"]
+        over = int((d > 1e-6).sum())
+        letter(ax, f"{tag}   Every {precision} fit is within {ceil_1sf(d.max())}" if not over else
+               f"{tag}   {over} of {len(d):,} {precision} fits exceed 1e-6")
     handles, labels = axes[0].get_legend_handles_labels()
     axes[0].get_legend().remove()
     fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.6, -0.1), ncol=len(devices), markerscale=2.2,
@@ -421,7 +478,9 @@ def kernels(df, out):
     names = order(df["engine"])
     lines(ax, df, "p", "eigh", names)
     log_axes(ax, df["p"], "Seconds", "Variants in the LD block")
-    letter(ax, "a   Eigendecomposition alone, float64")
+    eigh = df.groupby(["engine", "p"])["eigh"].median()
+    fastest = eigh.xs(df["p"].max(), level=1).idxmin()
+    letter(ax, f"a   Eigendecomposition takes {number(eigh[(fastest, df['p'].max())])} s at {df['p'].max():,} variants")
     lines(bx, df, "p", "tflops", names)
     log_axes(bx, df["p"], "TFLOP/s", "Rows of the matrix")
     bx.set_yscale("linear")
@@ -434,7 +493,13 @@ def kernels(df, out):
                     bx.axhline(value, color=look(name)[0], linewidth=0.9, alpha=0.7)
                     bx.annotate(f"{text}, {value} TFLOP/s", (df["p"].min(), value), xytext=(2, 2),
                                 textcoords="offset points", fontsize=8.5, color=INK2)
-    letter(bx, "b   Matrix product, float64")
+    rated = [(n, k) for n in names for k in PEAKS if k in n]
+    if rated:
+        name, key = rated[0]
+        pct = 100 * df[(df["engine"] == name) & (df["p"] == df["p"].max())]["tflops"].median() / PEAKS[key][0][0]
+        letter(bx, f"b   Matrix products reach {pct:.0f}% of the {key}'s float64 peak")
+    else:
+        letter(bx, "b   Float64 matrix-product rate")
     handles = [plt.Line2D([], [], color=look(n)[0], marker=look(n)[1], markeredgecolor="white", label=n)
                for n in names]
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), bbox_to_anchor=(0.5, -0.08))
