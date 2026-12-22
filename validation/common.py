@@ -87,6 +87,8 @@ def read_text(path):
 def run_torch(work, case, device, dtype, threads=None, susier="0.12.35"):
     """Our CLI on the same files; (status, prefix) with status 0 or the FitError message."""
     prefix = Path(work) / f"t_{device}_{dtype}"
+    for ext in (".susie.tsv", ".susie.lambda.txt"):
+        Path(f"{prefix}{ext}").unlink(missing_ok=True)
     argv = arguments(work, case, prefix) + ["--device", device, "--dtype", dtype, "--susier", susier]
     if threads:
         argv += ["--threads", str(threads)]
@@ -107,8 +109,9 @@ def compare(ref_dir, prefix, status, r_status, s=None):
             row["same_error"] = " ".join(status.split()) in " ".join(r_status["stderr"].split())
             lam = Path(ref_dir) / "r.susie.lambda.txt.gz"
             row["s_r"] = read_text(lam) if lam.exists() else None
-            row["s_t"] = read_text(f"{prefix}.susie.lambda.txt")
-            row["ds"] = None if row["s_r"] in (None, "NA") or row["s_t"] == "NA" else \
+            t_lam = Path(f"{prefix}.susie.lambda.txt")
+            row["s_t"] = read_text(t_lam) if t_lam.exists() else None
+            row["ds"] = None if row["s_r"] in (None, "NA") or row["s_t"] in (None, "NA") else \
                 abs(float(row["s_r"]) - float(row["s_t"]))
             close = row["s_r"] == row["s_t"] or (row["ds"] is not None and row["ds"] <= 1e-6)
             row["agree"] = row["same_error"] and close
