@@ -22,9 +22,9 @@ Seconds for the fit alone:
 | 12,000 | 11.9 | 0.29 | 0.83 | 0.25 |
 | 16,000 | 136 | 82.3 | 13.3 | 0.32 |
 
-A fit takes as many iterations as its region needs, so its time does not grow evenly with size; the 12,000-variant region converged in 2 iterations and the 8,000-variant one in 5. On the H200 the fit took 0.17 to 0.34 s at every size. susie_fast used one core for one region whatever `--threads` said, since it spreads its work across regions.
+The fit's time depends more on the region than on its size. The 8,000-variant region has no genome-wide significant variant (its largest |z| is 5.15) and the 16,000-variant region a weak one (6.24). In each, nine of the ten effects have 95% candidate credible sets of 7,400 to 15,200 variants, and checking their purity over every pair of variants takes most of the fit: 8.7 of 9.8 s at 8,000 variants and 33.4 of 35.3 s at 16,000, for susie-torch on a 4-core test machine. None of those sets passes. The 12,000-variant region has a strong signal (9.16) and fitted in 1.1 s there. susieR also computes the mean and median correlation in each candidate set, which `susie_rss.R` never reports and susie-torch skips, so R's fit of those regions takes longer still. On the H200 the fit took 0.17 to 0.34 s at every size. susie_fast used one core for one region whatever `--threads` said, since it spreads its work across regions.
 
-In batches of 1,024 the H200 fitted 90,920 regions an hour with the LD check and 95,327 without; at 16,000 variants, 55,905 with it. With 8 processes, R fitted 49 an hour with the LD check and 422 without, and susie_fast 1,054. susie-torch on the 8 CPU cores fitted 1,369 and 2,037 in batches of 64. A batch of one is the 12,000-variant region alone, which converged in 2 iterations. A batch runs until its slowest region converges, so on the CPU a batch of one fitted faster per region than larger batches.
+In batches of 1,024 the H200 fitted 90,920 regions an hour with the LD check and 95,327 without; at 16,000 variants, 55,905 with it. With 8 processes, R fitted 49 an hour with the LD check and 422 without, and susie_fast 1,054. susie-torch on the 8 CPU cores fitted 1,369 and 2,037 in batches of 64. A batch of one is the 12,000-variant region alone, the quickest region to fit, so on the CPU a batch of one fitted faster per region than larger batches.
 
 The LD check, which is mostly an eigendecomposition, takes most of the time in every engine that runs it: 84 of R's 100 s at 12,000 variants, and 680 of 715 s at 8,000 variants with reference BLAS. Peak memory is resident memory for CPU runs, which for susie-torch includes the Python and torch runtime, and memory allocated on the device for GPU runs; the H200 used 11.5 GiB at 16,000 variants. On the H200, the eigendecomposition alone took 2.8 s at 16,000 variants. Its float64 matrix products ran at 64 TFLOP/s from 8,000 rows up, 96% of the 67 TFLOP/s tensor-core peak.
 
@@ -87,7 +87,15 @@ Then start the run:
 CPU_PARTITION=<a CPU partition> RUN=$SCRATCH/susie-bench/run1 CACHE=$SCRATCH/susie-bench/ukbb bench/run_cluster.sh
 ```
 
-When `squeue -u $USER` shows nothing left, the figures, tables and raw results are in `$RUN.tar.gz`. To redraw the figures elsewhere, `pip install "susie-torch[bench]"` adds matplotlib and pandas:
+When `squeue -u $USER` shows nothing left, the figures, tables and raw results are in `$RUN.tar.gz`.
+
+A second command, with the same variables and `REFBLAS_RSCRIPT` (an R with reference BLAS), times 8 genome-wide significant regions of each block for every engine, runs R with reference BLAS up to 16,000 variants, compares the Alzheimer's disease loci with susieR, and runs every comparison the H200 has not:
+
+```bash
+CPU_PARTITION=<a CPU partition> CACHE=$SCRATCH/susie-bench/ukbb bench/run_followup.sh
+```
+
+Its results are in the `.tar.gz` it names. To redraw the figures elsewhere, `pip install "susie-torch[bench]"` adds matplotlib and pandas:
 
 ```bash
 python bench/plots.py run1/cpu/bench-*.jsonl run1/h200/bench-*.jsonl --h200-validation run1/h200

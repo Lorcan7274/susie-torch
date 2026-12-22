@@ -42,6 +42,14 @@ The command line takes the 9 arguments of `susie_rss.R` and writes the same two 
 susie-torch Z_FILE LD_F32 N MAX_CAUSAL COVERAGE OUT_PREFIX PRIOR_FILE ESTIMATE_RESIDUAL_VARIANCE CHECK_LD --device cuda
 ```
 
+From R, the [susietorch](r/README.md) package returns fits that susieR can summarise and plot:
+
+```r
+remotes::install_github("lorcan7274/susie-torch", subdir = "r")
+fit <- susietorch::susie_torch(z, R, n = 200000)
+susieR::susie_plot(fit, y = "PIP")
+```
+
 ## Benchmark
 
 Runs used FASRC's Cannon cluster: 8 cores of an Intel Xeon Platinum 8268 for the CPU, and one NVIDIA H200. susieR 0.12.35 ran through `susie_rss.R` with OpenBLAS on 8 cores and with R's reference BLAS on one. susie_fast 2.2.4, a Rust rewrite of `susie_rss()`, has no LD check and uses one core per region. Each point is the median of 3 to 6 runs on UK Biobank LD blocks with n = 200,000 and L = 10, and every engine's PIPs matched R's to 2.1e-9.
@@ -58,7 +66,7 @@ susie-torch was compared with susieR on 143 simulated regions and on 70 regions 
 
 Every float64 fit with the default exact LD check met all four criteria: every PIP within 1e-6 of susieR's (the largest difference was 2.7e-8), the same credible sets, the same convergence flag, and an LD mismatch estimate `s` within 1e-6. float64 is the default. Credible sets also matched in every float32 fit. In float32, one simulated region missed the PIP criterion on both the CPU (1.5e-6) and the 4070 (1.7e-6), and on the 4070 `s` differed by more than 1e-6 in 12 fits, by up to 8e-6.
 
-None of these regions has real GWAS Z-scores. `validation/loci.sbatch` compares susie-torch with susieR on the 67 loci of the PTSD GWAS of [Nievergelt et al. (2024)](https://doi.org/10.1038/s41588-024-01707-9), fitted as gwas2atlas fits them; it has not been run yet. Details are in [validation/README.md](validation/README.md).
+None of these regions has real GWAS Z-scores. `validation/loci.sbatch` compares susie-torch with susieR on 20 loci of the Alzheimer's disease GWAS of [Bellenguez et al. (2022)](https://doi.org/10.1038/s41588-022-01024-z), an open GWAS Catalog file, fitted as gwas2atlas fits them; it has not been run yet. Details are in [validation/README.md](validation/README.md).
 
 ## Differences from `susieR::susie_rss`
 

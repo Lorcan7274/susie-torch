@@ -72,10 +72,15 @@ VALIDATE_ONLY=1 CACHE=$SCRATCH/susie-bench/ukbb bench/submit_h200.sh
 
 ## Real GWAS loci
 
-The comparisons above use simulated Z-scores. `validation/loci.sbatch` compares susie-torch with susieR on real loci, as gwas2atlas fits them. It runs gwas2atlas on a config with `validation/keep_rscript.py` in place of Rscript; the wrapper keeps every region's Z-scores, LD and prior weights and susieR's outputs. The job then fits the same files with susie-torch on the CPU, in float64 and float32. Give it the config of the 67 PTSD loci from gwas2atlas's validation (the authors' loci and settings):
+The comparisons above use simulated Z-scores. `validation/loci.sbatch` compares susie-torch with susieR on real loci, as gwas2atlas fits them, using the Alzheimer's disease GWAS of [Bellenguez et al. (2022)](https://doi.org/10.1038/s41588-022-01024-z) from the GWAS Catalog (GCST90027158), which anyone can download.
+
+1. The job downloads the summary statistics and two UCSC chain files, with resume and an md5 check.
+2. `python -m validation.loci pick` takes the strongest variant of each run of genome-wide significant variants, and keeps 20 spread from the strongest signal (APOE) to the weakest. Each region is 1 Mb around its variant, rather than gwas2atlas's default 3 Mb window, and none touches the long-range LD regions gwas2atlas leaves out.
+3. gwas2atlas fine-maps them with UK Biobank LD, with `validation/keep_rscript.py` in place of Rscript; the wrapper keeps every region's Z-scores, LD and susieR's outputs.
+4. susie-torch fits the same files on the CPU in float64 and float32.
 
 ```bash
-CONFIG=ptsd-authors.yaml RUN=$SCRATCH/susie-bench/loci sbatch --partition <a CPU partition> validation/loci.sbatch
+RUN=$SCRATCH/susie-bench/loci sbatch --partition <a CPU partition> validation/loci.sbatch
 ```
 
-Then `LOCI=$SCRATCH/susie-bench/loci/kept` with `VALIDATE_ONLY=1` adds the same loci on the H200. The results go in `validation/results/` as `loci-ptsd-*.jsonl`, and the figure draws them as a row of their own. This comparison has not been run yet.
+`LOCI=$RUN/kept` with `VALIDATE_ONLY=1` adds the same regions on the H200; `bench/run_followup.sh` submits both. The results go in `validation/results/` as `loci-ad-*.jsonl` and the repository keeps no summary statistics. This comparison has not been run yet.
