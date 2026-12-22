@@ -54,7 +54,11 @@ On a shared 12,000-variant block the H200 fitted 90,920 regions an hour in batch
 
 <p align="center"><img src="bench/figures/accuracy.svg" alt="Largest PIP difference from susieR in each fit" width="720"></p>
 
-susie-torch was compared with susieR on 143 simulated regions and 70 masked columns of simulated and UK Biobank LD, on the CPU, an RTX 4070 Laptop GPU and the H200. In float32, 2 of 416 fits exceeded the 1e-6 criterion. Details are in [validation/README.md](validation/README.md).
+susie-torch was compared with susieR on 143 simulated regions and on 70 regions with masked variants, on simulated and UK Biobank LD. The comparisons ran on the CPU, an RTX 4070 Laptop GPU and an H200; so far the H200 has run only the float64 comparisons against reference BLAS and the 16,000-variant masked regions. Fits in the column marked 0 matched susieR's PIPs exactly.
+
+Every float64 fit with the default exact LD check met all four criteria: every PIP within 1e-6 of susieR's (the largest difference was 2.7e-8), the same credible sets, the same convergence flag, and an LD mismatch estimate `s` within 1e-6. float64 is the default. Credible sets also matched in every float32 fit. In float32, one simulated region missed the PIP criterion on both the CPU (1.5e-6) and the 4070 (1.7e-6), and on the 4070 `s` differed by more than 1e-6 in 12 fits, by up to 8e-6.
+
+None of these regions has real GWAS Z-scores. `validation/loci.sbatch` compares susie-torch with susieR on the 67 loci of the PTSD GWAS of [Nievergelt et al. (2024)](https://doi.org/10.1038/s41588-024-01707-9), fitted as gwas2atlas fits them; it has not been run yet. Details are in [validation/README.md](validation/README.md).
 
 ## Differences from `susieR::susie_rss`
 

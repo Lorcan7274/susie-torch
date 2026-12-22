@@ -55,7 +55,7 @@ Three simulated regions (`sim068`, `sim078` and `sim123`) have one LD value that
 
 ![Each fit's largest PIP difference from susieR, by comparison, precision and device](../bench/figures/accuracy.svg)
 
-Each dot is one fit's largest PIP difference from susieR, on the CPU, the RTX 4070 Laptop and the H200; differences of 1e-16 or less sit at the left edge, and the vertical line marks the 1e-6 criterion.
+Each dot is one fit's largest PIP difference from susieR, on the CPU, the RTX 4070 Laptop and the H200. Fits whose PIPs matched exactly sit in the column marked 0; every other difference is plotted at its value. The dashed line marks the 1e-6 criterion.
 
 `validation/results/` holds one row per fit for every comparison above, and `validation/results/h200/` the H200's. To rerun them on the CPU:
 
@@ -63,3 +63,19 @@ Each dot is one fit's largest PIP difference from susieR, on the CPU, the RTX 40
 python -m validation.sim compare --work /tmp/sim --ref validation/reference/sim-refblas
 python -m validation.batch compare --work /tmp/batch --gwas2atlas ../gwas2atlas
 ```
+
+The H200 has run only the float64 comparisons against reference BLAS and the 16,000-variant columns. This runs the rest, without the tests or timings:
+
+```bash
+VALIDATE_ONLY=1 CACHE=$SCRATCH/susie-bench/ukbb bench/submit_h200.sh
+```
+
+## Real GWAS loci
+
+The comparisons above use simulated Z-scores. `validation/loci.sbatch` compares susie-torch with susieR on real loci, as gwas2atlas fits them. It runs gwas2atlas on a config with `validation/keep_rscript.py` in place of Rscript; the wrapper keeps every region's Z-scores, LD and prior weights and susieR's outputs. The job then fits the same files with susie-torch on the CPU, in float64 and float32. Give it the config of the 67 PTSD loci from gwas2atlas's validation (the authors' loci and settings):
+
+```bash
+CONFIG=ptsd-authors.yaml RUN=$SCRATCH/susie-bench/loci sbatch --partition <a CPU partition> validation/loci.sbatch
+```
+
+Then `LOCI=$SCRATCH/susie-bench/loci/kept` with `VALIDATE_ONLY=1` adds the same loci on the H200. The results go in `validation/results/` as `loci-ptsd-*.jsonl`, and the figure draws them as a row of their own. This comparison has not been run yet.
