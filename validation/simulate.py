@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 
 TIES = Path(__file__).resolve().parent / "reference" / "sim-ld-ties.npz"
+PRIORS = Path(__file__).resolve().parent / "reference" / "sim-priors.npz"
 
 
 def region(seed, p, n, causal, n_ref=1000, block=20, duplicates=0, copies=3, prior=None, flips=0, broken=None,
@@ -65,6 +66,16 @@ def near_ties(R, tol=1e-13):
 @cache
 def ties():
     return dict(np.load(TIES)) if TIES.exists() else {}
+
+
+@cache
+def kept_priors():
+    return dict(np.load(PRIORS)) if PRIORS.exists() else {}
+
+
+def kept_prior(key):
+    """The prior weights, scaled to sum to 1, that the reference for key ran with (see validation/ties.py)."""
+    return kept_priors().get(key)
 
 
 def as_float32(R, key):

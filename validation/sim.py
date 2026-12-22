@@ -15,7 +15,8 @@ import simulate  # noqa: E402
 
 
 def inputs(case, work, ref_dir=None):
-    """The case's input files; Z-scores come from the reference when it kept them, since BLAS may round differently."""
+    """The case's input files. Z-scores and prior weights come from the reference when it kept them, since another
+    machine's BLAS and maths library can round them differently."""
     z, ld, prior = simulate.region(case["seed"], case["p"], case["n"], case["causal"], duplicates=case["duplicates"],
                                    copies=case["copies"], prior=case["prior"], flips=case["flips"],
                                    broken=case["broken"], nan_z=case["nan_z"], dtype=np.float64)
@@ -23,6 +24,9 @@ def inputs(case, work, ref_dir=None):
     kept = None if ref_dir is None else Path(ref_dir) / "z.txt.gz"
     if kept is not None and kept.exists():
         z = np.loadtxt(kept)
+    weights = simulate.kept_prior(case["id"]) if ref_dir is not None and prior is not None else None
+    if weights is not None:
+        return common.write_inputs(Path(work) / case["id"], z, ld, weights, normalized=True)
     return common.write_inputs(Path(work) / case["id"], z, ld, prior)
 
 

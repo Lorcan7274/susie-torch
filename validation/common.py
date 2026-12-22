@@ -24,14 +24,16 @@ def sha256(path):
     return h.hexdigest()
 
 
-def write_inputs(work, z, ld, prior):
-    """The files gwas2atlas's run_susie writes for the R script, and their checksums."""
+def write_inputs(work, z, ld, prior, normalized=False):
+    """The files gwas2atlas's run_susie writes for the R script, and their checksums; prior is scaled to sum to 1
+    unless normalized says it already was."""
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     np.savetxt(work / "z.txt", z)
     np.asarray(ld, dtype=np.float32).tofile(work / "ld.f32")
     if prior is not None:
-        np.savetxt(work / "prior.txt", np.asarray(prior) / np.sum(prior))
+        with np.errstate(invalid="ignore"):
+            np.savetxt(work / "prior.txt", np.asarray(prior) if normalized else np.asarray(prior) / np.sum(prior))
     elif (work / "prior.txt").exists():
         os.remove(work / "prior.txt")
     return {name: sha256(work / name) for name in INPUTS if (work / name).exists()}
