@@ -206,7 +206,7 @@ def many_regions(df, out, size):
 
 
 COMPARISONS = [  # file-name prefix, row of the figure
-    ("loci-ptsd", "PTSD GWAS loci,\nreal Z-scores and LD"),
+    ("loci-ad", "Alzheimer's disease GWAS,\n20 loci, UK Biobank LD"),
     ("sim-refblas", "Simulated, susieR 0.12.35,\nreference BLAS"),
     ("sim-openblas", "Simulated, susieR 0.12.35,\nOpenBLAS"),
     ("sim-susier0142", "Simulated, susieR 0.14.2"),

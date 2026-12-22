@@ -1,0 +1,27 @@
+# The Alzheimer's disease GWAS of Bellenguez et al. (2022), GWAS Catalog GCST90027158, fine-mapped by gwas2atlas
+# with UK Biobank LD at the loci `validation.loci pick` chooses. `validation.loci prepare` fills in out_dir, the
+# data folder of the relative paths, loci.file and finemap.rscript.
+study_id: GCST90027158
+
+sumstats:
+  source: gwas_catalog
+  accession: GCST90027158
+  path: 35379992-GCST90027158-MONDO_0004975.h.tsv.gz
+  chain: hg38ToHg19.over.chain.gz
+  min_maf: 0.001
+  min_info: 0.6
+
+output_chain: hg19ToHg38.over.chain.gz
+allow_unverified_alleles: true
+
+loci:
+  file: loci.tsv
+
+finemap:
+  method: susie
+  ld: ukb
+  ld_dir: ukb_ld
+  priors: []
+  max_causal: 10
+  coverage: 0.95
+  estimate_residual_variance: false
