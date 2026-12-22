@@ -16,6 +16,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
 from matplotlib.ticker import FixedLocator, FuncFormatter, LogFormatterMathtext, NullFormatter  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,7 @@ from bench import load_rows  # noqa: E402
 # four of the pitayasmoothie-light colours, which the palette validator passes together on its grey background;
 # R with reference BLAS is grey context, and the laptop GPU, drawn only in the accuracy figure, reuses R's teal
 STYLE = ROOT / "bench" / "pitayasmoothie-light.mplstyle"
+FONT = ROOT / "bench" / "fonts" / "Overpass-Regular.ttf"
 ENGINES = {
     "R, reference BLAS": "#8c8c8c",
     "R, OpenBLAS": "#18c0c4",
@@ -40,10 +42,12 @@ FORMAT = ["svg"]
 
 def style():
     plt.rcdefaults()
+    font_manager.fontManager.addfont(str(FONT))
     plt.style.use(STYLE)
     plt.rcParams.update({
-        "font.family": "serif", "font.serif": ["cmr10"], "mathtext.fontset": "cm",
-        "axes.formatter.use_mathtext": True, "axes.unicode_minus": False, "svg.fonttype": "path",
+        "font.family": "sans-serif", "font.sans-serif": ["Overpass"], "mathtext.fontset": "custom",
+        **{f"mathtext.{k}": "Overpass" for k in ("rm", "it", "bf", "bfit", "sf", "tt", "cal")},
+        "axes.formatter.use_mathtext": True, "axes.unicode_minus": True, "svg.fonttype": "path",
         "font.size": 9, "axes.titlesize": 9.5, "axes.labelsize": 9, "legend.fontsize": 8,
         "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "lines.linewidth": 1.5, "lines.markersize": 3.8,
         "savefig.bbox": "tight", "savefig.dpi": 200,
@@ -104,10 +108,6 @@ def plain(v, _):
     return f"{v:,g}"
 
 
-def shown(label):
-    return label.replace("_", r"$\_$")  # Computer Modern has no underscore outside maths
-
-
 def finish(fig, axes, title):
     """One framed legend under the panels, for every line drawn in them, and the figure's title above."""
     seen = {}
@@ -115,7 +115,7 @@ def finish(fig, axes, title):
         for handle, label in zip(*ax.get_legend_handles_labels()):
             seen.setdefault(label, handle)
     fig.suptitle(title)
-    fig.legend(list(seen.values()), [shown(label) for label in seen], loc="lower center",
+    fig.legend(list(seen.values()), list(seen), loc="lower center",
                ncol=min(len(seen), 3), bbox_to_anchor=(0.5, 0.0), columnspacing=1.5)
     rows = math.ceil(len(seen) / 3)
     fig.tight_layout(rect=(0, 0.03 + 0.065 * rows, 1, 0.97), w_pad=2.0)
