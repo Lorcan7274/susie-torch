@@ -17,15 +17,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
-from matplotlib.ticker import FixedLocator, FuncFormatter, LogFormatterMathtext, NullFormatter  # noqa: E402
+from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter, NullLocator  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bench"))
 
 from bench import load_rows  # noqa: E402
 
-# four of the pitayasmoothie-light colours, which the palette validator passes together on its grey background;
-# R with reference BLAS is grey context, and the laptop GPU, drawn only in the accuracy figure, reuses R's teal
+# four of the pitayasmoothie-light colours and a sea green, which the palette validator passes together on its grey
+# background; R with reference BLAS is grey context
 STYLE = ROOT / "bench" / "pitayasmoothie-light.mplstyle"
 FONT = ROOT / "bench" / "fonts" / "Overpass-Regular.ttf"
 ENGINES = {
@@ -33,7 +33,7 @@ ENGINES = {
     "R, OpenBLAS": "#18c0c4",
     "susie_fast": "#f3907e",
     "susie-torch, CPU": "#7A76C2",
-    "susie-torch, RTX 4070 Laptop": "#18c0c4",
+    "susie-torch, RTX 4070 Laptop": "#2e8b57",
     "susie-torch, H200": "#f62196",
 }
 SHOWN = ["R, reference BLAS", "R, OpenBLAS", "susie_fast", "susie-torch, CPU", "susie-torch, H200"]
@@ -50,7 +50,7 @@ def style():
         "axes.formatter.use_mathtext": True, "axes.unicode_minus": True, "svg.fonttype": "path",
         "font.size": 9, "axes.titlesize": 9.5, "axes.labelsize": 9, "legend.fontsize": 8,
         "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "lines.linewidth": 1.5, "lines.markersize": 3.8,
-        "savefig.bbox": "tight", "savefig.dpi": 200,
+        "savefig.bbox": "tight", "savefig.dpi": 200, "svg.hashsalt": "susie-torch",
     })
 
 
@@ -122,7 +122,7 @@ def finish(fig, axes, title):
 
 
 def save(fig, out, name):
-    fig.savefig(out / f"{name}.{FORMAT[0]}")
+    fig.savefig(out / f"{name}.{FORMAT[0]}", metadata={"Date": None} if FORMAT[0] == "svg" else None)
     plt.close(fig)
 
 
@@ -176,20 +176,24 @@ def many_regions(df, out, size):
 
 
 COMPARISONS = [  # file-name prefix, row of the figure
+    ("loci-ptsd", "PTSD GWAS loci,\nreal Z-scores and LD"),
     ("sim-refblas", "Simulated, susieR 0.12.35,\nreference BLAS"),
     ("sim-openblas", "Simulated, susieR 0.12.35,\nOpenBLAS"),
     ("sim-susier0142", "Simulated, susieR 0.14.2"),
-    ("batch", "Masked columns in batches"),
+    ("batch", "Masked columns in batches,\nUK Biobank and simulated LD"),
 ]
-FLOOR = 1e-16
+DEVICES = {"CPU": "susie-torch, CPU", "RTX 4070 Laptop": "susie-torch, RTX 4070 Laptop", "H200": "susie-torch, H200"}
 
 
 def validation_rows(folder, gpu):
     """Each fit's largest PIP difference in the comparison files of folder; cuda files are the GPU named gpu's."""
     recs = []
+    every_block = any(Path(folder).glob("batch-cuda-*.jsonl"))
     for path in sorted(Path(folder).glob("*.jsonl")):
         stem = path.stem
         if "run-as" in stem or "approx" in stem or ("cpu" not in stem and "cuda" not in stem):
+            continue
+        if stem.startswith("batch-16k") and every_block:
             continue
         row = next((label for prefix, label in COMPARISONS if stem.startswith(prefix)), None)
         if row is None:
@@ -199,34 +203,50 @@ def validation_rows(folder, gpu):
             d = json.loads(line).get("max_dpip") if line.strip() else None
             if d is not None:
                 recs.append({"row": row, "precision": "float32" if "float32" in stem else "float64",
-                             "device": device, "dpip": max(d, FLOOR)})
+                             "device": device, "dpip": d})
     return recs
+
+
+def zero_and_log(ax, low):
+    """A log axis from low to 1e-5, with exact matches in a column of their own, labelled 0 and set apart by a gap;
+    returns where that column is."""
+    zero = low / 1e3
+    ax.set(xscale="log", xlim=(zero / 3, 1e-5))
+    ax.axvspan(zero * 3, low / 3, color=plt.rcParams["figure.facecolor"], linewidth=0, zorder=0.6)
+    ticks = [10.0 ** e for e in range(-6, round(math.log10(low)) - 1, -6)][::-1]
+    ax.xaxis.set_major_locator(FixedLocator([zero, *ticks]))
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: "0" if v == zero else f"$10^{{{round(math.log10(v))}}}$"))
+    ax.xaxis.set_minor_locator(NullLocator())
+    return zero
 
 
 def accuracy(sources, out):
     df = pd.DataFrame([r for folder, gpu in sources for r in validation_rows(folder, gpu)])
     if df.empty:
         return
-    rows = [label for _, label in COMPARISONS]
-    devices = [d for d in ("CPU", "RTX 4070 Laptop", "H200") if d in set(df["device"])]
-    colors = {"CPU": ENGINES["susie-torch, CPU"], "RTX 4070 Laptop": ENGINES["susie-torch, RTX 4070 Laptop"],
-              "H200": ENGINES["susie-torch, H200"]}
-    fig, axes = plt.subplots(1, 2, figsize=(7.6, 3.4), sharey=True)
+    rows = [label for _, label in COMPARISONS if label in set(df["row"])]
+    devices = [d for d in DEVICES if d in set(df["device"])]
+    nonzero = df.loc[df["dpip"] > 0, "dpip"]
+    low = 10.0 ** (math.floor(math.log10(nonzero.min())) - 1)
+    fig, axes = plt.subplots(1, 2, figsize=(7.6, 0.55 * len(rows) + 1.2), sharey=True)
+    labelled = set()
     for ax, precision in zip(axes, ("float64", "float32")):
+        zero = zero_and_log(ax, low)
         part = df[df["precision"] == precision]
         for i, row in enumerate(rows):
             for j, device in enumerate(devices):
                 d = part[(part["row"] == row) & (part["device"] == device)]["dpip"]
                 offset = (j - (len(devices) - 1) / 2) * 0.22
                 jitter = [((k * 0.618) % 1 - 0.5) * 0.16 for k in range(len(d))]
-                ax.scatter(d, [i + offset + x for x in jitter], s=4, color=colors[device], alpha=0.6,
-                           linewidths=0, label=f"susie-torch, {device}" if i == 0 else None)
+                label = DEVICES[device] if len(d) and device not in labelled else None
+                if label:
+                    labelled.add(device)
+                ax.scatter(d.where(d > 0, zero), [i + offset + x for x in jitter], s=4, alpha=0.6, linewidths=0,
+                           color=ENGINES[DEVICES[device]], label=label, zorder=2)
             if part[part["row"] == row].empty:
-                ax.text(3e-16, i, "not run", va="center", fontsize=8, color="#888888")
+                ax.text(1e-20, i, "not run", va="center", fontsize=8, color="#888888")
         ax.axvline(1e-6, color="black", linewidth=0.8, linestyle="--", label="1e-6 criterion")
-        ax.set(xscale="log", xlim=(FLOOR / 4, 1e-5), ylim=(len(rows) - 0.5, -0.5), title=precision,
-               xlabel="Largest PIP difference from susieR")
-        ax.xaxis.set_major_formatter(LogFormatterMathtext())
+        ax.set(ylim=(len(rows) - 0.5, -0.5), title=precision, xlabel="Largest PIP difference from susieR")
         ax.set_yticks(range(len(rows)), rows)
     finish(fig, axes, "Agreement with susieR, one point per fit")
     for handle in fig.legends[0].legend_handles:
