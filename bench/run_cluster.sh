@@ -21,7 +21,7 @@ export CACHE=${CACHE:-$PWD/bench-run/ukbb}
 export WORK=$RUN/work BATCHES=${BATCHES:-1,8,64,256,1024}
 export PYTHON RSCRIPT GWAS2ATLAS SUSIE_FAST=${SUSIE_FAST:-}
 mkdir -p "$RUN" "$CACHE"
-"$PYTHON" -c "import torch, seaborn, pandas; assert torch.version.cuda, 'this torch has no CUDA build'; \
+"$PYTHON" -c "import torch, matplotlib, pandas; assert torch.version.cuda, 'this torch has no CUDA build'; \
 print('torch', torch.__version__, 'built for CUDA', torch.version.cuda)"
 "$RSCRIPT" -e 'stopifnot(packageVersion("susieR") == "0.12.35")'
 [ -z "$SUSIE_FAST" ] || "$SUSIE_FAST" --version
