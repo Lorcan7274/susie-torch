@@ -12,7 +12,8 @@ python3 -m venv "$ENV"
 "$ENV/bin/pip" install --quiet torch ${TORCH_INDEX:+--index-url "$TORCH_INDEX"}
 "$ENV/bin/pip" install --quiet -e ".[validate,test,bench]"
 [ -d "$GWAS2ATLAS" ] || git clone https://github.com/lorcan7274/gwas2atlas "$GWAS2ATLAS"
-"$ENV/bin/pip" install --quiet -e "$GWAS2ATLAS"
+git -C "$GWAS2ATLAS" pull --ff-only --quiet
+"$ENV/bin/pip" install --quiet -e "$GWAS2ATLAS[genome]"
 Rscript -e 'lib <- Sys.getenv("R_LIBS_USER"); dir.create(lib, recursive = TRUE, showWarnings = FALSE)
   .libPaths(c(lib, .libPaths())); repos <- "https://cloud.r-project.org"
   if (!requireNamespace("remotes", quietly = TRUE)) install.packages("remotes", lib = lib, repos = repos)
