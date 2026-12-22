@@ -1,0 +1,14 @@
+Package: susietorch
+Title: SuSiE Fine-Mapping on a GPU with 'susie-torch'
+Version: 0.1.0
+Authors@R: person("Lorcan", "Purcell", email = "Lorcan7274@users.noreply.github.com", role = c("aut", "cre"))
+Description: Fine-maps GWAS regions from summary statistics with the Python package 'susie-torch', which runs SuSiE
+    in PyTorch on a GPU or the CPU and gives the same results as 'susieR' 0.12.35. Returns objects that 'susieR'
+    can summarise and plot.
+License: MIT + file LICENSE
+URL: https://github.com/lorcan7274/susie-torch
+Encoding: UTF-8
+Imports: reticulate (>= 1.41), stats, utils
+Suggests: susieR, testthat (>= 3.0.0)
+Config/testthat/edition: 3
+SystemRequirements: Python (>= 3.10) with PyTorch (>= 2.1)

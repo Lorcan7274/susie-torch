@@ -7,3 +7,7 @@ bench/work/
 h200-work/
 h200-results/
 cpu-results/
+regions-work/
+regions-results/
+r/*.tar.gz
+r/*.Rcheck/
