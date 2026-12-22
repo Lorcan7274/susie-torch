@@ -90,7 +90,7 @@ def frame(rows):
         sec["load"] = (0.0 if math.isnan(sec["load"]) else sec["load"]) + extra
         seconds = r.get("seconds", math.nan) + extra
         out.append({"engine": series(r), "mode": r["mode"], "p": r["p"], "G": r["G"], "masks": r.get("masks", "none"),
-                    "ld_check": r.get("ld_check", True) if r["mode"] == "parallel" else "ld_check" in st,
+                    "checked": r.get("ld_check", True) if r["mode"] == "parallel" else "ld_check" in st,
                     **sec, "whole": sum(sec[k] for k in STAGES) if "ld_check" in st else math.nan,
                     "seconds": seconds,
                     "fps": r["G"] / seconds if r["mode"] == "batch" else r.get("fits_per_second", math.nan),
@@ -120,27 +120,28 @@ def log_axes(ax, xs, ylabel, xlabel):
 
 
 def lines(ax, df, x, y, names):
-    """Each engine's median against x, with a bar from its fastest to its slowest run."""
+    """Each engine's median against x, joined by a line, and every run as a small dot."""
     for name in names:
-        part = df[df["engine"] == name]
+        part = df[df["engine"] == name].dropna(subset=[y])
         if part.empty:
             continue
         color, mark = look(name)
-        sns.lineplot(data=part, x=x, y=y, estimator="median", errorbar=("pi", 100), err_style="bars", color=color,
-                     marker=mark, markersize=6 if mark != "P" else 7, markeredgecolor="white", markeredgewidth=0.6,
-                     ax=ax, label=name, legend=False, err_kws={"elinewidth": 1.0})
+        ax.scatter(part[x], part[y], s=9, color=color, alpha=0.45, linewidths=0, zorder=2)
+        sns.lineplot(data=part, x=x, y=y, estimator="median", errorbar=None, color=color, marker=mark,
+                     markersize=6 if mark != "P" else 7, markeredgecolor="white", markeredgewidth=0.6, ax=ax,
+                     label=name, legend=False, zorder=3)
 
 
 def references(ax, refs, x):
-    """Horizontal lines for engines that fit one region per run, each named just above it, or below where two
-    lines are close."""
+    """Horizontal lines for engines that fit one region per run, each named just above its right end, or below
+    where two lines are close."""
     last = None
     for rate, name, text in sorted(refs, reverse=True):
         color, _ = look(name)
         ax.axhline(rate, color=color, linewidth=1.2, zorder=1)
         below = last is not None and last / rate < 1.6
-        ax.annotate(text, (x, rate), xytext=(2, 2 if not below else -2), textcoords="offset points", fontsize=8.5,
-                    color=INK2, va="top" if below else "bottom")
+        ax.annotate(text, (x, rate), xytext=(0, 2 if not below else -2), textcoords="offset points", fontsize=8.5,
+                    color=INK2, va="top" if below else "bottom", ha="right")
         last = rate
 
 
@@ -187,7 +188,7 @@ def speed(df, out, size, oom):
             for name in order(set(par["engine"]) | set(cli["engine"])):
                 if name.startswith("susie-torch") or (with_ld and name == "susie_fast"):
                     continue
-                p_runs = par[(par["engine"] == name) & (par["ld_check"] == with_ld)]
+                p_runs = par[(par["engine"] == name) & (par["checked"] == with_ld)]
                 c_runs = cli[cli["engine"] == name]
                 if not p_runs.empty:
                     P = int(p_runs["processes"].iloc[0])
@@ -196,7 +197,7 @@ def speed(df, out, size, oom):
                     secs = c_runs["whole"] if with_ld else c_runs["load"] + c_runs["fit"]
                     if secs.notna().any():
                         refs.append((3600 / secs.median(), name, f"{name}, one run at a time"))
-            references(ax, refs, G[0])
+            references(ax, refs, max(G) * 1.5)
             failed = oom[(oom["p"] == size) & (oom["masks"] == "none")]
             log_axes(ax, sorted(set(G) | set(failed["G"])), "Regions per hour", "Regions sharing the block")
             for _, f in failed.iterrows():
@@ -220,14 +221,16 @@ def bars(ax, items, unit, better, base):
     items = sorted(items, key=lambda i: i[1], reverse=better == "higher")
     values = [v for _, v in items]
     rest = sorted(values)[-2] if len(values) > 1 else values[0]
-    edge = max(values) if max(values) <= 3 * rest else 1.6 * rest
+    edge = max(values) if max(values) <= 20 * rest else 1.6 * rest
     ref = dict(items).get(base)
     for i, (name, v) in enumerate(items):
         ax.barh(i, min(v, edge), height=0.6, color=look(name)[0], edgecolor="white", linewidth=1.0)
         text = (f"{v:,.0f}" if v >= 10 else f"{v:.2g}") + f" {unit}"
         if ref and name != base:
             factor = v / ref if better == "higher" else ref / v
-            text += f"   {factor:,.1f}× faster" if factor >= 1 else f"   {1 / factor:,.1f}× slower"
+            shown = factor if factor >= 1 else 1 / factor
+            shown = f"{shown:,.0f}" if shown >= 10 else f"{shown:.1f}"
+            text += f"   {shown}× {'faster' if factor >= 1 else 'slower'}"
         ax.annotate(("… " if v > edge else "") + text, (min(v, edge), i), xytext=(5, 0), textcoords="offset points",
                     va="center", fontsize=9, color=INK)
     ax.set_yticks(range(len(items)), [n for n, _ in items])
@@ -247,18 +250,20 @@ def headline(df, out, size, batch_size):
         return
     size = size if size in sizes else sizes[0]
     at = one[one["p"] == size].groupby("engine")["whole"].median()
-    rate = {}
-    for name, part in df[(df["mode"] == "batch") & (df["masks"] == "none") & (df["p"] == batch_size)].groupby(
-            "engine"):
-        best = part.groupby("G")["fps"].median()
-        rate[f"{name}, batches of {int(best.idxmax()):,}"] = (name, 3600 * best.max())
-    for (name, P), part in df[(df["mode"] == "parallel") & (df["p"] == batch_size) & df["ld_check"].astype(bool)
-                              ].groupby(["engine", "processes"]):
-        rate[f"{name}, {int(P)} runs at once"] = (name, 3600 * part["fps"].median())
-    for name, part in df[(df["mode"] == "cli") & (df["p"] == batch_size)].groupby("engine"):
-        if part["whole"].notna().any() and not any(n == name for n, _ in rate.values()):
-            rate[f"{name}, one run at a time"] = (name, 3600 / part["whole"].median())
-    heights = [0.42 * len(at) + 0.9] + ([0.42 * len(rate) + 0.9] if rate else [])
+    rates = {}
+    # a batch of one is one region, the first, which converges sooner than most; R's runs at once cover 16
+    batched = df[(df["mode"] == "batch") & (df["masks"] == "none") & (df["p"] == batch_size) & (df["G"] >= 8)]
+    par = df[(df["mode"] == "parallel") & (df["p"] == batch_size)]
+    for checked, column in ((True, "fps"), (False, "fit_fps")):
+        rate = {}
+        for name, part in batched.assign(fit_fps=batched["G"] / batched["fit"]).groupby("engine"):
+            best = part.groupby("G")[column].median()
+            rate[f"{name}, batches of {int(best.idxmax()):,}"] = (name, 3600 * best.max())
+        for (name, P), part in par[par["checked"] == checked].groupby(["engine", "processes"]):  # noqa
+            rate[f"{name}, {int(P)} runs at once"] = (name, 3600 * part["fps"].median())
+        rates[checked] = rate
+    panels = [r for r in (rates[True], rates[False]) if r]
+    heights = [0.42 * len(at) + 0.9] + [0.42 * len(r) + 0.9 for r in panels]
     fig, axes = plt.subplots(len(heights), 1, figsize=(8.4, sum(heights) + 0.3), squeeze=False,
                              gridspec_kw={"height_ratios": heights})
     ax = axes[0][0]
@@ -266,15 +271,17 @@ def headline(df, out, size, batch_size):
     bars(ax, list(at.items()), "s", "lower", r_fast)
     ax.set_xlabel("Seconds, median of runs")
     letter(ax, f"a   One region of {size:,} variants: load, LD check and fit, against the fastest R")
-    if rate:
-        bx = axes[1][0]
+    titles = {True: f"Many regions sharing one {batch_size:,}-variant block, LD check and fit, against R's best",
+              False: "The same regions, the fit alone, against R's best"}
+    for i, (checked, rate) in enumerate((k, v) for k, v in rates.items() if v):
+        bx = axes[i + 1][0]
         for label, (name, _) in rate.items():
             ENGINES.setdefault(label, look(name))
         named = {label: v for label, (_, v) in rate.items()}
         r_best = max((label for label in named if label.startswith("R")), key=named.get, default=None)
         bars(bx, list(named.items()), "per hour", "higher", r_best)
         bx.set_xlabel("Regions per hour, median of runs")
-        letter(bx, f"b   Many regions sharing one {batch_size:,}-variant block, against R's best")
+        letter(bx, f"{'bc'[i]}   {titles[checked]}")
     sns.despine(fig, left=True)
     fig.tight_layout(h_pad=1.5)
     save(fig, out, "headline")
@@ -416,7 +423,10 @@ def kernels(df, out):
     log_axes(ax, df["p"], "Seconds", "Variants in the LD block")
     letter(ax, "a   Eigendecomposition alone, float64")
     lines(bx, df, "p", "tflops", names)
-    log_axes(bx, df["p"], "TFLOP/s", "Matrix size")
+    log_axes(bx, df["p"], "TFLOP/s", "Rows of the matrix")
+    bx.set_yscale("linear")
+    bx.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(10))
+    bx.set_ylim(0, max(75, df["tflops"].max() * 1.1))
     for name in names:
         for key, peaks in PEAKS.items():
             if key in name:
@@ -448,7 +458,8 @@ def main():
     ap.add_argument("results", nargs="*", help="benchmark JSON-lines files (default: bench/results/*.jsonl)")
     ap.add_argument("--validation", default=str(ROOT / "validation" / "results"))
     ap.add_argument("--validation-gpu", default="RTX 4070 Laptop", help="the GPU the --validation results came from")
-    ap.add_argument("--h200-validation", help="a folder of comparison results from the H200 job")
+    ap.add_argument("--h200-validation", default=str(ROOT / "validation" / "results" / "h200"),
+                    help="a folder of comparison results from the H200 job")
     ap.add_argument("--out", default=str(ROOT / "bench" / "figures"))
     ap.add_argument("--size", type=int, default=16000, help="block size of the one-region headline")
     ap.add_argument("--batch-size", type=int, default=12000, help="block size of the batch panels and breakdown")
@@ -466,7 +477,7 @@ def main():
     breakdown(df, out, args.batch_size)
     kernels(kernel_rows(files), out)
     sources = [(args.validation, args.validation_gpu)]
-    if args.h200_validation:
+    if args.h200_validation and Path(args.h200_validation).is_dir():
         sources.append((args.h200_validation, "H200"))
     accuracy(sources, out)
     print("\n".join(str(p) for p in sorted(out.glob(f"*.{args.format}"))))

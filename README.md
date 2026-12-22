@@ -1,8 +1,8 @@
 # susie-torch
 
 susie-torch fine-maps GWAS regions from summary statistics with SuSiE and gives the answer susieR 0.12.35 gives in gwas2atlas's `susie_rss.R`.
-It runs in PyTorch, on a CUDA GPU when there is one and on the CPU otherwise, and fits many sets of Z-scores against one LD matrix in a single call.
-In 213 fits checked against susieR, PIPs differed by at most 2e-8, and credible sets, convergence flags, error messages and the LD mismatch estimate all matched.
+It runs in PyTorch on a CUDA GPU or the CPU and fits many sets of Z-scores against one LD matrix in a single call; on an NVIDIA H200 a 16,000-variant region took 3.6 s, against 325 s for susieR with OpenBLAS on 8 CPU cores.
+In 1,110 float64 fits checked against susieR on CPUs and GPUs, PIPs differed by at most 3e-8, and credible sets, convergence flags, error messages and the LD mismatch estimate all matched.
 
 ## Install
 
@@ -114,13 +114,17 @@ The same comparisons ran on a GPU, an NVIDIA GeForce RTX 4070 Laptop with 8 GB o
 | Masked columns on UK Biobank LD of 16,000 variants, LD check off | 4 | 9.5e-10 | 4 of 4 | 4 of 4 | not run | none stopped |
 | The 66 masked columns up to 12,000 variants with `ld_check_mode="approx"` | 66 | 2.7e-8 | 66 of 66 | 66 of 66 | 7.5e-5 | none stopped |
 
-The float64 LD check of 16,000 variants needs more than 8 GB, so on the GPU it has not been compared with susieR. At 12,000 variants the exact check of the masked batch fitted only with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+The float64 LD check of 16,000 variants needs more than 8 GB, so it ran on an NVIDIA H200 instead. There the four 16,000-variant columns met every criterion, with PIPs within 1.2e-9 and `s` within 4.8e-12, and the 143 simulated regions against susieR 0.12.35 with reference BLAS met every criterion, with PIPs within 1.2e-8 and `s` within 5.5e-8. The 42 tests passed there, the GPU test included. On the laptop, the exact check of the 12,000-variant masked batch fitted only with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
 
 Float32 on the GPU gave the same credible sets, converged flags and errors as susieR in all 143 simulated regions and all 70 masked columns, including those at 16,000 variants. Its `s` was less accurate than on the CPU: up to 8.0e-6 from susieR's. Five simulated regions and eight UK Biobank columns missed a 1e-6 criterion, all but one of them on `s`; the other missed on PIPs, by 1.7e-6 at most.
 
-Three simulated regions (`sim068`, `sim078` and `sim123`) have one LD value that lies almost exactly between two float32 numbers. The GPU machine's CPU rounded it the other way, so `validation.sim` skipped them because their checksums differed from the reference's. Rounding that value as the reference did reproduced the checksums, and the table includes the three regions run on that LD. `validation/reference/sim-ld-ties.npz` now holds the float32 value of every simulated LD entry within 1e-13 of a rounding tie, 73,192 entries in all, and both comparison scripts apply it. The rebuilt LD then matches the reference's as long as the machine's float64 LD stays within 1e-13 of it; different summation orders moved it by at most 1.6e-15.
+Three simulated regions (`sim068`, `sim078` and `sim123`) have one LD value that lies almost exactly between two float32 numbers. The GPU machine's CPU rounded it the other way, so `validation.sim` skipped them because their checksums differed from the reference's. Rounding that value as the reference did reproduced the checksums, and the table includes the three regions run on that LD. `validation/reference/sim-ld-ties.npz` now holds the float32 value of every simulated LD entry within 1e-13 of a rounding tie, 73,192 entries in all, and both comparison scripts apply it. The rebuilt LD then matches the reference's as long as the machine's float64 LD stays within 1e-13 of it; different summation orders moved it by at most 1.6e-15. The H200 node's CPU also drew 24 regions' prior weights a few bits differently, so `validation/reference/sim-priors.npz` keeps the weights each reference ran with.
 
-`validation/results/` holds one row per fit for every comparison above. `bench/h200.sbatch` repeats them all on a larger GPU; it has not run yet. To rerun them on the CPU:
+![Each fit's largest PIP difference from susieR, by comparison, precision and device](bench/figures/accuracy.svg)
+
+Each dot is one fit's largest PIP difference from susieR, on the CPU, the RTX 4070 Laptop and the H200; differences of 1e-16 or less sit at the left edge, and the vertical line marks the 1e-6 criterion.
+
+`validation/results/` holds one row per fit for every comparison above, and `validation/results/h200/` the H200's. To rerun them on the CPU:
 
 ```bash
 python -m validation.sim compare --work /tmp/sim --ref validation/reference/sim-refblas
@@ -129,29 +133,51 @@ python -m validation.batch compare --work /tmp/batch --gwas2atlas ../gwas2atlas
 
 ## Benchmarks
 
-Each run fitted one region on a UK Biobank block, with n = 200,000, L = 10 and the LD check on. Every run started a fresh process on the same machine, a 4-core Intel Xeon at 2.30 GHz with 15 GB of memory and nothing else running. The region's Z-scores are those of the first validation column, which has 2 causal variants. Load reads the Z-scores and the float32 LD file; the LD check is the eigendecomposition and the search for `s`; the fit covers IBSS, credible sets and PIPs. Peak memory is the process's largest resident set in any step. The raw runs are in `bench/results/`.
+susie-torch was timed against susieR 0.12.35, run through `susie_rss.R`, and against susie_fast 2.2.4, on FASRC's Cannon cluster. CPU runs used 8 cores of an Intel Xeon Platinum 8268 at 2.9 GHz. R ran with OpenBLAS on all 8 and with R's built-in reference BLAS, which FASRC's R module uses, on one. GPU runs used one NVIDIA H200 (driver 610.57, CUDA 13.2) and an RTX 4070 Laptop GPU. Each region is a UK Biobank block of 2,000 to 16,000 variants with n = 200,000 and L = 10. Each value is the median of 6 runs up to 8,000 variants and of 3 at 12,000 and 16,000, each run a fresh process; R with reference BLAS ran 3 times up to 8,000 variants, and the laptop once. On these regions every engine's PIPs matched R's to 2.1e-9, with the same credible sets (`bench/results/cannon-agree.md`).
 
-| Engine | Variants | Load (s) | LD check (s) | Fit (s) | Total (s) | Peak memory (GiB) |
-|---|---:|---:|---:|---:|---:|---:|
-| susie-torch, 4 CPU threads | 2,000 | 0.03 | 0.40 | 0.27 | 0.70 | 0.36 |
-| R, OpenBLAS, 4 threads | 2,000 | 0.08 | 1.31 | 1.01 | 2.40 | 0.37 |
-| R, reference BLAS, 1 thread | 2,000 | 0.11 | 6.04 | 1.24 | 7.38 | 0.36 |
-| susie-torch, 4 CPU threads | 4,000 | 0.07 | 3.58 | 0.51 | 4.16 | 0.73 |
-| R, OpenBLAS, 4 threads | 4,000 | 0.55 | 5.29 | 2.81 | 8.64 | 0.77 |
-| R, reference BLAS, 1 thread | 4,000 | 0.57 | 69.30 | 3.31 | 73.19 | 0.75 |
-| susie-torch, 4 CPU threads | 8,000 | 0.23 | 27.39 | 8.91 | 36.53 | 2.21 |
-| R, OpenBLAS, 4 threads | 8,000 | 1.45 | 33.77 | 40.69 | 75.91 | 2.76 |
-| R, reference BLAS, 1 thread | 8,000 | 1.54 | 604.40 | 43.84 | 649.79 | 2.76 |
-| susie-torch, 4 CPU threads | 12,000 | 0.57 | 77.70 | 0.95 | 79.22 | 4.62 |
-| R, OpenBLAS, 4 threads | 12,000 | 2.99 | 124.22 | 16.48 | 143.68 | 3.88 |
-| R, reference BLAS, 1 thread | 12,000 | 3.27 | 2113.04 | 19.55 | 2135.85 | 3.83 |
-| susie-torch, 4 CPU threads | 16,000 | 0.83 | 162.79 | 32.60 | 196.23 | 8.00 |
-| R, OpenBLAS, 4 threads | 16,000 | 5.22 | 273.49 | 149.77 | 428.48 | 9.23 |
-| R, reference BLAS, 1 thread | 16,000 | 5.30 | 4936.21 | 154.95 | 5096.46 | 9.36 |
+![Bar charts of seconds for one region and regions per hour for each engine](bench/figures/headline.svg)
 
-The fit takes as many IBSS iterations as the region needs, so its time does not grow evenly with size; every program fitted the same regions. susie-torch reaches its peak during the LD check, when it holds R in float64, its eigenvectors and LAPACK's workspace; at 16,000 variants its fit used 2.5 GiB.
+Panel a times one 16,000-variant region, from reading the files to the credible sets. Panel b counts regions per hour when many share a 12,000-variant block. susie-torch fits them as one batch with one LD check; R and susie_fast fit one region per process, 8 processes on 8 cores. R repeats the eigendecomposition of the LD check for every region; without the check it fits 422 regions an hour rather than 49. Panel c drops the LD check, which susie_fast does not have, to compare the fits alone.
 
-In a batch, the exact LD check needs one eigendecomposition per distinct mask. `ld_check_mode="approx"` needs one for the whole batch, which unmasked columns need anyway, and then only the search for `s` in each masked column. `bench/ld_schur.py` timed both on one column per block, on 4 CPU threads, with 1% to 30% of variants masked. Each row gives the longest time and largest error of three runs, with 0%, 0.5% and 2% of Z-score signs flipped to create mismatch.
+Seconds for one region, load, LD check and fit:
+
+| Variants | R, reference BLAS, 1 core | R, OpenBLAS, 8 cores | susie-torch, 8 CPU cores | susie-torch, H200 |
+|---:|---:|---:|---:|---:|
+| 2,000 | 12.4 | 2.6 | 0.56 | 0.23 |
+| 4,000 | 90.1 | 8.2 | 2.4 | 0.48 |
+| 8,000 | 715 | 62.5 | 17.5 | 0.94 |
+| 12,000 | not run | 100 | 44.8 | 1.8 |
+| 16,000 | not run | 325 | 104 | 3.6 |
+
+Seconds for the fit alone:
+
+| Variants | R, OpenBLAS, 8 cores | susie_fast, 1 core | susie-torch, 8 CPU cores | susie-torch, H200 |
+|---:|---:|---:|---:|---:|
+| 2,000 | 1.3 | 0.25 | 0.28 | 0.17 |
+| 4,000 | 2.7 | 0.14 | 0.55 | 0.34 |
+| 8,000 | 31.6 | 19.1 | 3.9 | 0.32 |
+| 12,000 | 11.9 | 0.29 | 0.83 | 0.25 |
+| 16,000 | 136 | 82.3 | 13.3 | 0.32 |
+
+A fit takes as many iterations as its region needs, so its time does not grow evenly with size; the 12,000-variant region converged in 2 iterations and the 8,000-variant one in 5. On the H200 the fit took 0.17 to 0.34 s at every size. susie_fast used one core for one region whatever `--threads` said, since it spreads its work across regions.
+
+![Seconds against block size and regions per hour against batch size](bench/figures/speed.svg)
+
+Panels a and b plot those times against block size. Panels c and d plot regions per hour against how many regions share a 12,000-variant block, with the LD check and without. Lines join medians and dots are single runs. A dot well above a GPU line is the first read of a block from the cluster's file system, which took up to 11 s at 16,000 variants. In batches of 1,024 the H200 fitted 90,920 regions an hour with the LD check and 95,327 without; at 16,000 variants, 55,905 with it. With 8 processes, R fitted 49 an hour with the LD check and 422 without, and susie_fast 1,054. susie-torch on the 8 CPU cores fitted 1,369 and 2,037 in batches of 64. A batch of one is the 12,000-variant region alone, which converged in 2 iterations. A batch runs until its slowest region converges, so in panel d the CPU fitted a batch of one faster per region than larger batches.
+
+![Time by step and peak memory](bench/figures/breakdown.svg)
+
+The LD check, which is mostly an eigendecomposition, takes most of the time in every engine that runs it: 84 of R's 100 s at 12,000 variants, and 680 of 715 s at 8,000 variants with reference BLAS. Peak memory is resident memory for CPU runs, which for susie-torch includes the Python and torch runtime, and memory allocated on the device for GPU runs; the H200 used 11.5 GiB at 16,000 variants.
+
+![Eigendecomposition alone and matrix-product rate on the H200](bench/figures/kernels.svg)
+
+On the H200, the eigendecomposition alone took 2.8 s at 16,000 variants. Its float64 matrix products ran at 64 TFLOP/s from 8,000 rows up, 96% of the 67 TFLOP/s tensor-core peak.
+
+### Masked regions and the approximate LD check
+
+When each region in a batch has its own mask, the exact LD check repeats the eigendecomposition for every mask. On the H200, with 8 masks each hiding 5% of variants, the exact check took 20.6 s at 16,000 variants and `ld_check_mode="approx"` 3.3 s; at 8,000 variants, 3.7 s and 0.7 s.
+
+`ld_check_mode="approx"` needs one eigendecomposition for the whole batch, which unmasked columns need anyway, and then only the search for `s` in each masked column. `bench/ld_schur.py` timed both on a 4-core VM, on one column per block, with 1% to 30% of variants masked. Each row gives the longest time and largest error of three runs, with 0%, 0.5% and 2% of Z-score signs flipped to create mismatch.
 
 | Variants | Masked | Exact, per column (s) | Approximate, per column (s) | Shared eigendecomposition, once (s) | Largest `s` difference |
 |---:|---:|---:|---:|---:|---:|
@@ -177,28 +203,6 @@ In a batch, the exact LD check needs one eigendecomposition per distinct mask. `
 | 16,000 | 30% | 56.9 | 98.72 | 175.4 | 7.0e-05 |
 
 The approximate search's cost grows with the square of a column's masked variants. Up to 10% masked, it was faster than the exact check; at 30%, slower. Its error did not shrink as blocks grew. With no signs flipped, every Z-score came from the positive eigenvalues of the full matrix, which the approximation uses: it put `s` within 1.2e-8 of 0, while the exact check gave up to 7.4e-5.
-
-### GPU
-
-On the RTX 4070 Laptop GPU, batches share one LD check, so fitting 256 regions together is far faster per region than fitting them one at a time. Each batch ran in float64 with n = 200,000 and L = 10, without masks; its first region is the one in the CPU table. Each configuration ran once.
-
-| Variants | LD check, once per batch (s) | Fit, 1 region (s) | Fit, 8 (s) | Fit, 64 (s) | Fit, 256 (s) | Regions per second, batch of 256 | Peak GPU memory (GiB) |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2,000 | 0.2 | 0.1 | 0.5 | 1.3 | 3.2 | 74.2 | 0.55 |
-| 4,000 | 1.6 | 0.3 | 0.8 | 3.0 | 8.6 | 25.1 | 1.10 |
-| 8,000 | 9.4 | 0.6 | 1.7 | 7.4 | 27.0 | 7.0 | 2.90 |
-| 12,000 | 29.2 | 0.3 | 2.5 | 16.7 | 69.2 | 2.6 | 6.50 |
-
-When each region has its own mask, the exact LD check repeats the eigendecomposition for every mask. With 8 masks, each hiding 5% of variants, the approximate check was 3 to 5 times as fast:
-
-| Variants | Exact LD check, 8 masks (s) | Approximate LD check, 8 masks (s) | Peak GPU memory, exact (GiB) | Peak GPU memory, approximate (GiB) |
-|---:|---:|---:|---:|---:|
-| 2,000 | 1.4 | 0.4 | 0.20 | 0.18 |
-| 4,000 | 10.6 | 2.2 | 0.78 | 0.72 |
-| 8,000 | 64.4 | 13.3 | 3.10 | 2.87 |
-| 12,000 | 208.5 | 39.6 | 6.96 | 6.45 |
-
-The exact check at 12,000 variants ran out of memory at first and was timed with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. At 16,000 variants the float64 LD check does not fit in 8 GB; the fit alone peaked at 2.1 GiB.
 
 ### Running the benchmarks
 
