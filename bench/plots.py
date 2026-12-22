@@ -88,16 +88,29 @@ def frame(rows):
         seconds = r.get("seconds", math.nan) + extra
         out.append({"engine": series(r), "mode": r["mode"], "p": r["p"], "G": r["G"], "masks": r.get("masks", "none"),
                     "checked": r.get("ld_check", True) if r["mode"] == "parallel" else "ld_check" in st, **sec,
-                    "whole": sum(sec.values()) if "ld_check" in st else math.nan, "seconds": seconds,
+                    "whole": sum(sec.values()) if "ld_check" in st else math.nan,
+                    "unchecked": sec["load"] + sec["fit"] if "ld_check" not in st else math.nan, "seconds": seconds,
+                    "region": r.get("region", math.nan),
                     "fps": r["G"] / seconds if r["mode"] == "batch" else r.get("fits_per_second", math.nan),
                     "processes": r.get("processes", 1)})
     return pd.DataFrame(out)
 
 
 def one_region_runs(df):
-    """Runs that fit one region: the command line on a CPU, and batches of one on a GPU."""
+    """Runs that fit one region: the command line on a CPU, and batches of one on a GPU; only the runs over several
+    regions where there are any."""
     gpu = (df["mode"] == "batch") & (df["G"] == 1) & (df["masks"] == "none") & (df["engine"] != "susie-torch, CPU")
-    return df[(df["mode"] == "cli") | gpu]
+    one = df[(df["mode"] == "cli") | gpu]
+    return one[one["region"].notna()] if one["region"].notna().any() else one
+
+
+def over_regions(part, column):
+    """By block size, the median over regions of each region's median run, and those region medians; or, for runs
+    of a single region, the median run and no region medians."""
+    if part["region"].notna().any():
+        each = part.groupby(["p", "region"])[column].median()
+        return each.groupby(level="p").median(), each
+    return part.groupby("p")[column].median(), None
 
 
 def thousands(v, _):
@@ -130,21 +143,39 @@ def one_region(df, out):
     one = one_region_runs(df)
     if one.empty:
         return
+    regions = int(one.groupby(["engine", "p"])["region"].nunique().max())
+    suffix = f", median of {regions} regions" if regions > 1 else ""
     fig, axes = plt.subplots(1, 2, figsize=(7.6, 3.4))
     for ax, column, title in zip(axes, ("whole", "fit"), ("Load, LD check and fit", "Model fit only")):
         for name in SHOWN:
-            part = one[one["engine"] == name].dropna(subset=[column])
+            unchecked = column == "whole" and name == "susie_fast"
+            col = "unchecked" if unchecked else column
+            part = one[one["engine"] == name].dropna(subset=[col])
             if part.empty:
                 continue
-            med = part.groupby("p")[column].median()
-            ax.plot(med.index, med.values, marker="o", color=ENGINES[name], label=name)
+            med, each = over_regions(part, col)
+            if each is not None:
+                ax.scatter(each.index.get_level_values("p"), each.values, s=6, color=ENGINES[name], alpha=0.35,
+                           linewidths=0, zorder=2)
+            ax.plot(med.index, med.values, marker="o", color=ENGINES[name], linestyle="--" if unchecked else "-",
+                    markerfacecolor="none" if unchecked else ENGINES[name],
+                    label=f"{name}, load and fit (no LD check)" if unchecked else name, zorder=3)
         ax.set_yscale("log")
         ax.xaxis.set_major_locator(FixedLocator(sorted(one["p"].unique())))
         ax.xaxis.set_major_formatter(FuncFormatter(thousands))
         ax.yaxis.set_major_formatter(FuncFormatter(plain))
-        ax.set(title=title, xlabel="Variants in the LD block", ylabel="Seconds per region")
+        ax.yaxis.set_minor_formatter(NullFormatter())
+        ax.set(title=title + suffix, xlabel="Variants in the LD block", ylabel="Seconds per region")
     finish(fig, axes, "susie-torch benchmark: one region")
     save(fig, out, "one_region")
+
+
+def batch_rate(runs, column):
+    """Regions per hour of one batch size: the median run's, or over several regions the median region's."""
+    rate = 3600 * runs["G"] / runs[column]
+    if runs["region"].notna().any():
+        return rate[runs["region"].notna()].groupby(runs["region"]).median().median()
+    return rate.median()
 
 
 def many_regions(df, out, size):
@@ -159,8 +190,7 @@ def many_regions(df, out, size):
             part = batched[batched["engine"] == name]
             if part.empty:
                 continue
-            rate = 3600 * (part["G"] / (part["seconds"] if checked else part["fit"]))
-            med = rate.groupby(part["G"]).median()
+            med = pd.Series({G: batch_rate(runs, "seconds" if checked else "fit") for G, runs in part.groupby("G")})
             ax.plot(med.index, med.values, marker="o", color=ENGINES[name], label=f"{name}, one batch")
         for (name, P), part in par[par["checked"] == checked].groupby(["engine", "processes"]):  # noqa: E712
             ax.axhline(3600 * part["fps"].median(), color=ENGINES.get(name, "#444444"), linestyle="--",
