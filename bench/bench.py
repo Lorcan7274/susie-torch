@@ -33,6 +33,7 @@ from susie_torch import fit_batch  # noqa: E402
 
 SIZES = {spec["p"]: name for name, spec in batch.SETS.items() if spec["source"] == "ukbb"}
 N = 200000
+SIGNIFICANT = 5.45  # |z| at p = 5e-8, below which gwas2atlas leaves a region out
 R_INFO = ('cat(R.version.string, as.character(packageVersion("susieR")), La_library(), extSoftVersion()[["BLAS"]], '
           'sep = "\\n")')
 
@@ -159,6 +160,28 @@ def columns(size, G, args):
     return Z
 
 
+def significant(size, K, args):
+    """The numbers of the K Z-score columns of the block, from --first-region on, that hold a genome-wide significant
+    variant."""
+    Z = columns(size, 64, args)
+    keep = [g for g in range(Z.shape[1]) if np.abs(Z[:, g]).max() >= SIGNIFICANT][args.first_region:][:K]
+    if len(keep) < K:
+        raise SystemExit(f"the first 64 columns of the {size}-variant block hold too few significant regions")
+    return keep
+
+
+def regions_of(size, args, work):
+    """(region, Z-score file) for each region a `cli` run fits: the validation column, or --regions significant ones."""
+    if not args.regions:
+        return [(None, work / "z.txt")]
+    Z = columns(size, 64, args)
+    out = []
+    for g in significant(size, args.regions, args):
+        np.savetxt(work / f"z{g}.txt", Z[:, g])
+        out.append((g, work / f"z{g}.txt"))
+    return out
+
+
 # a forked child is charged the memory of the process it forked from, so children start from this small launcher
 LAUNCHER = ("import os, sys; pid = os.posix_spawnp(sys.argv[2], sys.argv[2:], os.environ); _, s, u = os.wait4(pid, 0); "
             "open(sys.argv[1], 'w').write(f'{u.ru_maxrss} {u.ru_utime + u.ru_stime}'); "
@@ -204,7 +227,7 @@ def stages_of(engine, prefix):
     if engine != "susie_fast":
         return json.loads(Path(f"{prefix}.timing.json").read_text())
     s = json.loads(Path(f"{prefix}.summary.json").read_text())
-    return {"load": {"seconds": s["seconds_read"]}, "fit": {"seconds": s["seconds_fit"]}}
+    return {"load": {"seconds": s["seconds_read"]}, "fit": {"seconds": s["seconds_fit"], "niter": s.get("niter")}}
 
 
 def peak_of(stages, rss):
@@ -220,17 +243,19 @@ def cli(args):
     for rep in range(args.first_repeat, args.first_repeat + args.repeats):
         for size in sizes(args):
             work = write_inputs(size, args)
-            prefix = work / args.engine
-            cmd = engine_command(args.engine, args, work, work / "z.txt", prefix, size)
-            start = time.perf_counter()
-            code, rss, cpu_seconds = run_child(cmd, env, f"{prefix}.log")
-            wall = time.perf_counter() - start
-            if code:
-                raise SystemExit(Path(f"{prefix}.log").read_text()[-4000:])
-            stages = stages_of(args.engine, prefix)
-            emit({"kind": "run", "mode": "cli", "engine": args.label or args.engine, "device": "cpu",
-                  "threads": args.threads, "p": size, "G": 1, "repeat": rep, "wall_seconds": wall, "stages": stages,
-                  "cpu_seconds": cpu_seconds, "peak_host_gib": peak_of(stages, rss)}, args.out)
+            for region, z in regions_of(size, args, work):
+                prefix = work / (args.engine if region is None else f"{args.engine}-{region}")
+                cmd = engine_command(args.engine, args, work, z, prefix, size)
+                start = time.perf_counter()
+                code, rss, cpu_seconds = run_child(cmd, env, f"{prefix}.log")
+                wall = time.perf_counter() - start
+                if code:
+                    raise SystemExit(Path(f"{prefix}.log").read_text()[-4000:])
+                stages = stages_of(args.engine, prefix)
+                row = {"kind": "run", "mode": "cli", "engine": args.label or args.engine, "device": "cpu",
+                       "threads": args.threads, "p": size, "G": 1, "repeat": rep, "wall_seconds": wall,
+                       "stages": stages, "cpu_seconds": cpu_seconds, "peak_host_gib": peak_of(stages, rss)}
+                emit(row if region is None else {**row, "region": region}, args.out)
 
 
 def draw(ld, z0, G, seed):
@@ -283,7 +308,8 @@ def batch_runs(args):
         start = time.perf_counter()
         ld, _ = block(size, args)
         read = time.perf_counter() - start
-        Z = columns(size, Gs[-1], args)
+        Z = columns(size, max(Gs[-1], 64), args)
+        alone = significant(size, args.regions, args) if args.regions else None
         start = time.perf_counter()
         X = torch.from_numpy(ld).to(device=device, dtype=torch.float64)
         sync()
@@ -294,15 +320,17 @@ def batch_runs(args):
                       flush=True)
                 break
             for G in Gs:
-                for masks, mode in runs(G, args.max_masked):
+                for (masks, mode), region in [(run, r) for run in runs(G, args.max_masked)
+                                              for r in (alone if G == 1 and run[0] is None and alone else [None])]:
                     mask = None if masks is None else np.random.default_rng(G).uniform(size=(size, G)) > 0.05
+                    cols = Z[:, :G] if region is None else Z[:, region:region + 1]
                     if device.type == "cuda":
                         torch.cuda.empty_cache()
                     time.sleep(args.cooldown)
                     state = gpu_state(device)
                     start = time.perf_counter()
                     try:
-                        out = fit_batch(Z[:, :G], X, N, mask=mask, ld_check_mode=mode, device=device)
+                        out = fit_batch(cols, X, N, mask=mask, ld_check_mode=mode, device=device)
                     except torch.OutOfMemoryError:
                         print(f"out of memory: {size} variants, batch {G}, {masks or 'no masks'}, {mode} LD check",
                               file=sys.stderr, flush=True)
@@ -310,13 +338,13 @@ def batch_runs(args):
                               "p": size, "G": G, "repeat": rep, "masks": masks or "none", "ld_check": mode}, args.out)
                         continue
                     seconds = time.perf_counter() - start
-                    emit({"kind": "run", "mode": "batch", "engine": "susie-torch", "device": name, "p": size, "G": G,
-                          "repeat": rep, "masks": masks or "none", "ld_check": mode, "read_seconds": read,
-                          "load_seconds": load,
-                          "seconds": seconds, "fits_per_second": G / seconds, "stages": out.stats,
-                          "peak_device_gib": max(s.get(peak, 0) for s in out.stats.values()),
-                          "converged": int(out.converged.sum()), "errors": sum(e is not None for e in out.error),
-                          "gpu_before": state, "gpu_after": gpu_state(device)}, args.out)
+                    row = {"kind": "run", "mode": "batch", "engine": "susie-torch", "device": name, "p": size,
+                           "G": G, "repeat": rep, "masks": masks or "none", "ld_check": mode, "read_seconds": read,
+                           "load_seconds": load, "seconds": seconds, "fits_per_second": G / seconds,
+                           "stages": out.stats, "peak_device_gib": max(s.get(peak, 0) for s in out.stats.values()),
+                           "converged": int(out.converged.sum()), "errors": sum(e is not None for e in out.error),
+                           "niter": int(out.niter.max()), "gpu_before": state, "gpu_after": gpu_state(device)}
+                    emit(row if region is None else {**row, "region": region}, args.out)
         del X
         if device.type == "cuda":
             torch.cuda.empty_cache()
@@ -399,19 +427,23 @@ def read_pips(path):
 
 
 def agree(args):
-    """How far each engine's PIPs from its last `cli` run are from R's on the same inputs."""
-    print("| Variants | Engine | Largest PIP difference from R | Same variants in credible sets |")
-    print("|---:|---|---:|---|")
+    """How far each engine's PIPs from its last `cli` run are from R's on the same inputs, region by region."""
+    print("| Variants | Region | Engine | Largest PIP difference from R | Same variants in credible sets |")
+    print("|---:|---:|---|---:|---|")
     for size in sizes(args):
         work = Path(args.work) / str(size)
-        if not (work / "r.susie.tsv").exists():
-            continue
-        rp, rc = read_pips(work / "r.susie.tsv")
-        for name, path in (("susie-torch", work / "torch.susie.tsv"), ("susie_fast", work / "susie_fast.variants.tsv")):
-            if path.exists():
-                tp, tc = read_pips(path)
-                same = np.array_equal(np.isfinite(rc), np.isfinite(tc))
-                print(f"| {size:,} | {name} | {np.abs(rp - tp).max():.2g} | {'yes' if same else 'no'} |")
+        for r_path in [work / "r.susie.tsv", *sorted(work.glob("r-*.susie.tsv"), key=lambda q: int(q.name[2:-10]))]:
+            if not r_path.exists():
+                continue
+            tag = r_path.name[1:-10]
+            rp, rc = read_pips(r_path)
+            for name, path in (("susie-torch", work / f"torch{tag}.susie.tsv"),
+                               ("susie_fast", work / f"susie_fast{tag}.variants.tsv")):
+                if path.exists():
+                    tp, tc = read_pips(path)
+                    same = np.array_equal(np.isfinite(rc), np.isfinite(tc))
+                    print(f"| {size:,} | {tag[1:] or 0} | {name} | {np.abs(rp - tp).max():.2g} | "
+                          f"{'yes' if same else 'no'} |")
 
 
 def emit(row, out):
@@ -504,7 +536,9 @@ def main():
     ap.add_argument("--cooldown", type=float, default=1.0, help="batch: seconds of rest before each run")
     ap.add_argument("--linalg", choices=["cusolver", "magma"], help="batch: the CUDA linear algebra library to use")
     ap.add_argument("--processes", type=int, default=1, help="parallel: R processes at once")
-    ap.add_argument("--regions", type=int, help="parallel: regions per block (default: twice --processes)")
+    ap.add_argument("--regions", type=int, help="parallel: regions per block (default: twice --processes); cli and "
+                    "batch: fit this many significant regions of each block one at a time")
+    ap.add_argument("--first-region", type=int, default=0, help="cli and batch: skip this many significant regions")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--work", default=str(ROOT / "bench" / "work"))
     ap.add_argument("--cache", help="where UK Biobank blocks are kept (default: --work)")

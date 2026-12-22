@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=susie-torch-h200
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --output=susie-torch-h200-%j.out
@@ -9,7 +9,8 @@
 # 8 GB GPU cannot hold; and the simulated regions against susieR. Each repeat of the timings is a fresh process;
 # sizes up to 8,000 run 6 times and 12,000 and 16,000 run 3 times, and no repeat starts after MINUTES (25) minutes.
 # FULL=1 adds every other comparison in the README. VALIDATE_ONLY=1 runs only the comparisons, all of them;
-# LOCI adds the real loci validation/loci.sbatch kept there. bench/run_cluster.sh submits it after
+# LOCI adds the real loci validation/loci.sbatch kept there; REGIONS (8) times batches of one over that many
+# genome-wide significant regions of each block. bench/run_cluster.sh submits it after
 # its prepare job; on its own, run `bench/bench.py prepare --cache "$CACHE" --batches 1,8,64,256,1024` first, then
 # bench/submit_h200.sh.
 # Needs PYTHON with susie-torch[validate,test] and a CUDA build of torch.
@@ -50,6 +51,11 @@ if [ "$VALIDATE_ONLY" != 1 ]; then
   "$PYTHON" bench/bench.py table "$OUT/bench-gpu.jsonl" | tee "$OUT/bench-gpu.md"
 fi
 
+if [ -n "${REGIONS:-}" ]; then
+  "$PYTHON" bench/bench.py batch --cache "$CACHE" --work "$WORK/bench" --no-download --batches 1 --regions "$REGIONS" \
+    --max-masked 0 --repeats 3 --out "$OUT/bench-gpu-regions.jsonl" >> "$OUT/bench-gpu.log"
+fi
+
 modes="exact approx"
 [ "$VALIDATE_ONLY" = 1 ] && modes=approx  # the comparison of every block below covers the exact check
 for mode in $modes; do
@@ -76,6 +82,6 @@ fi
 if [ -n "${LOCI:-}" ]; then
   for dtype in float64 float32; do
     "$PYTHON" -m validation.loci compare --keep "$LOCI" --device cuda --dtype $dtype \
-      --out "$OUT/loci-${NAME:-ptsd}-cuda-$dtype.jsonl" | tail -3 | tee "$OUT/loci-${NAME:-ptsd}-cuda-$dtype.txt"
+      --out "$OUT/loci-${NAME:-ad}-cuda-$dtype.jsonl" | tail -3 | tee "$OUT/loci-${NAME:-ad}-cuda-$dtype.txt"
   done
 fi

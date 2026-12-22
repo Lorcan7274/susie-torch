@@ -59,7 +59,9 @@ fit <- susie_suff_stat(XtX = X, Xty = sqrt(n - 1) * z, yty = n - 1, n = n, L = a
                        standardize = FALSE, check_prior = TRUE, coverage = NULL)
 X <- unclass(X) / (n - 1)
 # purity on all pairs: susieR's default judges a set above 100 variants on a random 100 of them
+t_sets <- proc.time()[["elapsed"]]
 sets <- susie_get_cs(fit, Xcorr = X, coverage = as.numeric(a[5]), check_symmetric = FALSE, n_purity = m)
+sets_seconds <- proc.time()[["elapsed"]] - t_sets
 cs <- rep(NA_integer_, m)
 # a variant in two sets keeps the first, which is the purer one, as PolyFun does
 for (i in rev(seq_along(sets$cs))) cs[sets$cs[[i]]] <- i
@@ -67,6 +69,8 @@ for (i in rev(seq_along(sets$cs))) cs[sets$cs[[i]]] <- i
 write.table(data.frame(pip = susie_get_pip(fit), cs = cs, converged = isTRUE(fit$converged)), paste0(a[6], ".susie.tsv"),
             sep = "\t", quote = FALSE, row.names = FALSE)
 stage_end("fit", t0)
-json <- sprintf('"%s": {"seconds": %.6f, "peak_host_gib": %.6f}', names(timing),
-                sapply(timing, `[[`, "seconds"), sapply(timing, `[[`, "peak_host_gib"))
+fit_extra <- sprintf(', "niter": %d, "sets_seconds": %.6f', as.integer(fit$niter), sets_seconds)
+json <- sprintf('"%s": {"seconds": %.6f, "peak_host_gib": %.6f%s}', names(timing),
+                sapply(timing, `[[`, "seconds"), sapply(timing, `[[`, "peak_host_gib"),
+                ifelse(names(timing) == "fit", fit_extra, ""))
 writeLines(paste0("{", paste(json, collapse = ", "), "}"), paste0(a[6], ".timing.json"))
