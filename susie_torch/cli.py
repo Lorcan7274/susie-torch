@@ -85,6 +85,7 @@ def run(args):
                     check_ld=args.check_ld, susier=args.susier, device=device, dtype=X.dtype)
     out.stats.pop("load", None)
     out.stats = {**stages.stats, **out.stats}
+    out.stats["fit"]["niter"] = int(out.niter[0])
     if args.stats:
         with open(args.stats, "w") as fh:
             json.dump(out.stats, fh)

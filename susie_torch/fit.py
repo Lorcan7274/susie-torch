@@ -1,5 +1,6 @@
 import math
 import sys
+import time
 import warnings
 from dataclasses import dataclass, field
 
@@ -31,6 +32,7 @@ class Result:
     mu: np.ndarray
     mu2: np.ndarray
     V: np.ndarray
+    lbf: np.ndarray
     sigma2: float
     elbo: list
     niter: int
@@ -43,7 +45,7 @@ class BatchResult:
 
     pip and cs are NaN for variants a column leaves out and for every variant of a column whose fit
     stopped with error[g]; s is NaN where the LD check was off or found missing values in R; alpha, mu
-    and mu2 are L x p x G.
+    and mu2 are L x p x G, and V and lbf, each effect's prior variance and log Bayes factor, L x G.
     """
     pip: np.ndarray
     cs: np.ndarray
@@ -57,6 +59,7 @@ class BatchResult:
     mu: np.ndarray
     mu2: np.ndarray
     V: np.ndarray
+    lbf: np.ndarray
     sigma2: np.ndarray
     elbo: list
     niter: np.ndarray
@@ -221,7 +224,10 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
                        max_iter=max_iter, tol=tol)
             for j, g in enumerate(ok):
                 error[g] = out["error"][j]
+        start = time.perf_counter()
         result = collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, int(L.max()), p, G)
+        sets_seconds = time.perf_counter() - start
+    stages.stats["fit"]["sets_seconds"] = sets_seconds
     result.s = s
     result.stats = stages.stats
     return result
@@ -233,7 +239,8 @@ def collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, Lmax, p, G):
     res = BatchResult(pip=np.full((p, G), nan), cs=np.full((p, G), nan), converged=np.zeros(G, dtype=bool),
                       s=None, error=error, sets=[[] for _ in range(G)], purity=[[] for _ in range(G)],
                       effects=[[] for _ in range(G)], alpha=np.full((Lmax, p, G), nan), mu=np.full((Lmax, p, G), nan),
-                      mu2=np.full((Lmax, p, G), nan), V=np.full((Lmax, G), nan), sigma2=np.full(G, nan),
+                      mu2=np.full((Lmax, p, G), nan), V=np.full((Lmax, G), nan), lbf=np.full((Lmax, G), nan),
+                      sigma2=np.full(G, nan),
                       elbo=[[] for _ in range(G)], niter=np.zeros(G, dtype=int))
     if out is None:
         return res
@@ -250,7 +257,7 @@ def collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, Lmax, p, G):
         res.converged[g], res.sigma2[g] = out["converged"][j], out["sigma2"][j]
         res.sets[g], res.purity[g], res.effects[g] = [v for _, v, _ in sets], [q for _, _, q in sets], \
             [l for l, _, _ in sets]
-        res.V[:Lj, g] = V
+        res.V[:Lj, g], res.lbf[:Lj, g] = V, out["lbf"][:Lj, j]
         for full, part in ((res.alpha, alpha), (res.mu, mu), (res.mu2, mu2)):
             full[:Lj, idx, g] = part[:Lj, idx, j]
     return res
@@ -287,5 +294,6 @@ def single(out, L, check_ld, max_iter):
     Lj = min(L, out.pip.shape[0])
     return Result(pip=out.pip[:, 0], cs=out.cs[:, 0], converged=bool(out.converged[0]), s=s, sets=out.sets[0],
                   purity=out.purity[0], effects=out.effects[0], alpha=out.alpha[:Lj, :, 0], mu=out.mu[:Lj, :, 0],
-                  mu2=out.mu2[:Lj, :, 0], V=out.V[:Lj, 0], sigma2=float(out.sigma2[0]), elbo=out.elbo[0],
+                  mu2=out.mu2[:Lj, :, 0], V=out.V[:Lj, 0], lbf=out.lbf[:Lj, 0], sigma2=float(out.sigma2[0]),
+                  elbo=out.elbo[0],
                   niter=int(out.niter[0]), stats=out.stats)

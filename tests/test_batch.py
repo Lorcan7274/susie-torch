@@ -225,6 +225,22 @@ def test_matches_susier(tmp_path, erv, check_ld):
     assert sr == st or abs(float(sr) - float(st)) <= TOL
 
 
+@pytest.mark.skipif(SUSIER != "0.12.35", reason="needs Rscript with susieR 0.12.35")
+def test_lbf_matches_susier(tmp_path):
+    z, R = region(11, p=150, causal=3)
+    np.savetxt(tmp_path / "z.txt", z)
+    np.savetxt(tmp_path / "R.txt", R)
+    code = ('z <- scan("z.txt", quiet = TRUE); R <- matrix(scan("R.txt", quiet = TRUE), length(z)); n <- 5000; '
+            "z <- z * sqrt((n - 1) / (z^2 + n - 2)); "
+            "f <- susieR::susie_suff_stat(XtX = (n - 1) * R, Xty = sqrt(n - 1) * z, yty = n - 1, n = n, L = 10, "
+            "scaled_prior_variance = 1e-4, estimate_residual_variance = FALSE, standardize = FALSE, "
+            "check_prior = TRUE, coverage = NULL); "
+            'cat(sprintf("%.17g", f$lbf), sep = "\\n")')
+    out = subprocess.run([RSCRIPT, "-e", code], cwd=tmp_path, capture_output=True, text=True, check=True)
+    expected = np.array(out.stdout.split(), dtype=float)
+    assert np.allclose(fit(z, R, 5000, check_ld=False).lbf, expected, atol=1e-6)
+
+
 @pytest.mark.skipif(SUSIER not in ("0.12.35", "0.14.2"), reason="needs Rscript with susieR 0.12.35 or 0.14.2")
 def test_missing_ld_value_stops_as_susie_rss_does(tmp_path):
     z, R = region(7, p=40)
