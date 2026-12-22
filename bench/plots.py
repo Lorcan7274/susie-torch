@@ -23,14 +23,16 @@ sys.path.insert(0, str(ROOT / "bench"))
 
 from bench import load_rows  # noqa: E402
 
-# a colour-blind-safe set, checked with the palette validator; R with reference BLAS is grey context
+# four of the pitayasmoothie-light colours, which the palette validator passes together on its grey background;
+# R with reference BLAS is grey context, and the laptop GPU, drawn only in the accuracy figure, reuses R's teal
+STYLE = ROOT / "bench" / "pitayasmoothie-light.mplstyle"
 ENGINES = {
     "R, reference BLAS": "#8c8c8c",
-    "R, OpenBLAS": "#de8f05",
-    "susie_fast": "#cc78bc",
-    "susie-torch, CPU": "#029e73",
-    "susie-torch, RTX 4070 Laptop": "#56b4e9",
-    "susie-torch, H200": "#0173b2",
+    "R, OpenBLAS": "#18c0c4",
+    "susie_fast": "#f3907e",
+    "susie-torch, CPU": "#7A76C2",
+    "susie-torch, RTX 4070 Laptop": "#18c0c4",
+    "susie-torch, H200": "#f62196",
 }
 SHOWN = ["R, reference BLAS", "R, OpenBLAS", "susie_fast", "susie-torch, CPU", "susie-torch, H200"]
 FORMAT = ["svg"]
@@ -38,12 +40,12 @@ FORMAT = ["svg"]
 
 def style():
     plt.rcdefaults()
+    plt.style.use(STYLE)
     plt.rcParams.update({
         "font.family": "serif", "font.serif": ["cmr10"], "mathtext.fontset": "cm",
         "axes.formatter.use_mathtext": True, "axes.unicode_minus": False, "svg.fonttype": "path",
         "font.size": 9, "axes.titlesize": 9.5, "axes.labelsize": 9, "legend.fontsize": 8,
-        "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "lines.linewidth": 1.3, "lines.markersize": 3.5,
-        "legend.framealpha": 1.0, "legend.edgecolor": "#cccccc", "legend.fancybox": False,
+        "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "lines.linewidth": 1.5, "lines.markersize": 3.8,
         "savefig.bbox": "tight", "savefig.dpi": 200,
     })
 
