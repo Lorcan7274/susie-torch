@@ -53,7 +53,10 @@ Float32 on the GPU gave the same credible sets, converged flags and errors as su
 
 Three simulated regions (`sim068`, `sim078` and `sim123`) have one LD value that lies almost exactly between two float32 numbers. The GPU machine's CPU rounded it the other way, so `validation.sim` skipped them because their checksums differed from the reference's. Rounding that value as the reference did reproduced the checksums, and the table includes the three regions run on that LD. `validation/reference/sim-ld-ties.npz` now holds the float32 value of every simulated LD entry within 1e-13 of a rounding tie, 73,192 entries in all, and both comparison scripts apply it. The rebuilt LD then matches the reference's as long as the machine's float64 LD stays within 1e-13 of it; different summation orders moved it by at most 1.6e-15. The H200 node's CPU also drew 24 regions' prior weights a few bits differently, so `validation/reference/sim-priors.npz` keeps the weights each reference ran with.
 
-![Each fit's largest PIP difference from susieR, by comparison, precision and device](../bench/figures/accuracy.svg)
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../bench/figures/accuracy-dark.svg">
+  <img src="../bench/figures/accuracy.svg" alt="Each fit's largest PIP difference from susieR, by comparison, precision and device" width="720">
+</picture></p>
 
 Each dot is one fit's largest PIP difference from susieR, on the CPU, the RTX 4070 Laptop and the H200. Fits whose PIPs matched exactly sit in the column marked 0; every other difference is plotted at its value. The dashed line marks the 1e-6 criterion.
 
