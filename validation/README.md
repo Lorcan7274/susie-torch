@@ -47,7 +47,7 @@ The same comparisons ran on a GPU, an NVIDIA GeForce RTX 4070 Laptop with 8 GB o
 | Masked columns on UK Biobank LD of 16,000 variants, LD check off | 4 | 9.5e-10 | 4 of 4 | 4 of 4 | not run | none stopped |
 | The 66 masked columns up to 12,000 variants with `ld_check_mode="approx"` | 66 | 2.7e-8 | 66 of 66 | 66 of 66 | 7.5e-5 | none stopped |
 
-The float64 LD check of 16,000 variants needs more than 8 GB, so it ran on an NVIDIA H200 instead. There the four 16,000-variant columns met every criterion, with PIPs within 1.2e-9 and `s` within 4.8e-12, and the 143 simulated regions against susieR 0.12.35 with reference BLAS met every criterion, with PIPs within 1.2e-8 and `s` within 5.5e-8. The 42 tests passed there, the GPU test included. On the laptop, the exact check of the 12,000-variant masked batch fitted only with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+The float64 LD check of 16,000 variants needs more than 8 GB, so it ran on an NVIDIA H200, which then ran every comparison above. In float64 every fit met every criterion: the 143 simulated regions against each susieR (PIPs within 1.6e-8, `s` within 5.5e-8) and all 70 masked columns (PIPs within 2.7e-8, `s` within 5e-12). In float32, 136 of the 143 simulated regions and 61 of the 70 columns met every criterion; the rest missed on `s`, by up to 7.6e-6, except one simulated region that missed on PIPs by 1.9e-6. The 42 tests passed there, the GPU test included. On the laptop, the exact check of the 12,000-variant masked batch fitted only with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
 
 Float32 on the GPU gave the same credible sets, converged flags and errors as susieR in all 143 simulated regions and all 70 masked columns, including those at 16,000 variants. Its `s` was less accurate than on the CPU: up to 8.0e-6 from susieR's. Five simulated regions and eight UK Biobank columns missed a 1e-6 criterion, all but one of them on `s`; the other missed on PIPs, by 1.7e-6 at most.
 
@@ -64,10 +64,10 @@ python -m validation.sim compare --work /tmp/sim --ref validation/reference/sim-
 python -m validation.batch compare --work /tmp/batch --gwas2atlas ../gwas2atlas
 ```
 
-The H200 has run only the float64 comparisons against reference BLAS and the 16,000-variant columns. This runs the rest, without the tests or timings:
+To rerun every comparison on the H200, without the tests or timings:
 
 ```bash
-VALIDATE_ONLY=1 CACHE=$SCRATCH/susie-bench/ukbb bench/submit_h200.sh
+VALIDATE_ONLY=1 CACHE=$HOME/susie-bench/ukbb bench/submit_h200.sh
 ```
 
 ## Real GWAS loci
@@ -80,7 +80,9 @@ The comparisons above use simulated Z-scores. `validation/loci.sbatch` compares 
 4. susie-torch fits the same files on the CPU in float64 and float32.
 
 ```bash
-RUN=$SCRATCH/susie-bench/loci sbatch --partition <a CPU partition> validation/loci.sbatch
+RUN=$HOME/susie-bench/loci sbatch --partition <a CPU partition> validation/loci.sbatch
 ```
 
-`LOCI=$RUN/kept` with `VALIDATE_ONLY=1` adds the same regions on the H200; `bench/run_followup.sh` submits both. The results go in `validation/results/` as `loci-ad-*.jsonl` and the repository keeps no summary statistics. This comparison has not been run yet.
+`LOCI=$RUN/kept` with `VALIDATE_ONLY=1` adds the same regions on the H200; `bench/run_followup.sh` submits both. The results are in `validation/results/` as `loci-ad-*.jsonl`, the loci in `validation/loci/ad-loci.tsv`, and the repository keeps no summary statistics.
+
+The 20 loci hold 2,391 to 7,308 variants each and 32 credible sets in all, 9 of them at APOE. In float64, on the CPU and the H200, every locus met every criterion: PIPs within 4.5e-9, `s` within 4.1e-9, and the same credible sets and convergence flags. In float32 the credible sets and convergence flags matched at every locus, but PIPs at APOE differed by 2.8e-3 on the CPU and 1.1e-4 on the H200, and `s` missed the criterion at 16 loci on the CPU and all 20 on the H200, by up to 2.9e-5.

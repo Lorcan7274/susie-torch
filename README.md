@@ -1,8 +1,8 @@
 # susie-torch
 
 susie-torch fine-maps GWAS regions from summary statistics with SuSiE and gives the answer susieR 0.12.35 gives in gwas2atlas's `susie_rss.R`.
-It runs in PyTorch on a CUDA GPU or the CPU and fits many sets of Z-scores against one LD matrix in a single call; on an NVIDIA H200 a 16,000-variant region took 3.6 s, against 325 s for susieR with OpenBLAS on 8 CPU cores.
-In 1,110 float64 fits checked against susieR on CPUs and GPUs, PIPs differed by at most 3e-8, and credible sets, convergence flags, error messages and the LD mismatch estimate all matched.
+It runs in PyTorch on a CUDA GPU or the CPU and fits many sets of Z-scores against one LD matrix in a single call; on an NVIDIA H200 a 16,000-variant region took 3.6 s, against 291 s for susieR with OpenBLAS on 8 CPU cores.
+In 1,496 float64 fits checked against susieR on CPUs and GPUs, 40 of them on real loci of an Alzheimer's disease GWAS, PIPs differed by at most 3e-8, and credible sets, convergence flags, error messages and the LD mismatch estimate all matched.
 
 <p align="center"><img src="bench/figures/one_region.svg" alt="Seconds per region against LD block size for each engine" width="720"></p>
 
@@ -52,7 +52,7 @@ susieR::susie_plot(fit, y = "PIP")
 
 ## Benchmark
 
-Runs used FASRC's Cannon cluster: 8 cores of an Intel Xeon Platinum 8268 for the CPU, and one NVIDIA H200. susieR 0.12.35 ran through `susie_rss.R` with OpenBLAS on 8 cores and with R's reference BLAS on one. susie_fast 2.2.4, a Rust rewrite of `susie_rss()`, has no LD check and uses one core per region. Each point is the median of 3 to 6 runs on UK Biobank LD blocks with n = 200,000 and L = 10, and every engine's PIPs matched R's to 2.1e-9.
+Runs used FASRC's Cannon cluster: 8 cores of an Intel Xeon Platinum 8268 for the CPU, and one NVIDIA H200. susieR 0.12.35 ran through `susie_rss.R` with OpenBLAS on 8 cores and with R's reference BLAS on one. susie_fast 2.2.4, a Rust rewrite of `susie_rss()`, has no LD check and uses one core per region. Each point of the one-region figure is the median over 8 regions of a UK Biobank LD block, each with a genome-wide significant variant, n = 200,000 and L = 10; every engine's PIPs matched R's to 2.3e-9.
 
 <p align="center"><img src="bench/figures/many_regions.svg" alt="Regions per hour against the number of regions sharing one LD block" width="720"></p>
 
@@ -62,11 +62,11 @@ On a shared 12,000-variant block the H200 fitted 90,920 regions an hour in batch
 
 <p align="center"><img src="bench/figures/accuracy.svg" alt="Largest PIP difference from susieR in each fit" width="720"></p>
 
-susie-torch was compared with susieR on 143 simulated regions and on 70 regions with masked variants, on simulated and UK Biobank LD. The comparisons ran on the CPU, an RTX 4070 Laptop GPU and an H200; so far the H200 has run only the float64 comparisons against reference BLAS and the 16,000-variant masked regions. Fits in the column marked 0 matched susieR's PIPs exactly.
+susie-torch was compared with susieR on 143 simulated regions, on 70 regions with masked variants on simulated and UK Biobank LD, and on 20 loci of the Alzheimer's disease GWAS of [Bellenguez et al. (2022)](https://doi.org/10.1038/s41588-022-01024-z), with their own Z-scores and UK Biobank LD, fitted as gwas2atlas fits them. The comparisons ran on the CPU, an RTX 4070 Laptop GPU and an H200. Fits in the column marked 0 matched susieR's PIPs exactly.
 
-Every float64 fit with the default exact LD check met all four criteria: every PIP within 1e-6 of susieR's (the largest difference was 2.7e-8), the same credible sets, the same convergence flag, and an LD mismatch estimate `s` within 1e-6. float64 is the default. Credible sets also matched in every float32 fit. In float32, one simulated region missed the PIP criterion on both the CPU (1.5e-6) and the 4070 (1.7e-6), and on the 4070 `s` differed by more than 1e-6 in 12 fits, by up to 8e-6.
+Every float64 fit with the default exact LD check met all four criteria: every PIP within 1e-6 of susieR's (the largest difference was 2.7e-8), the same credible sets, the same convergence flag, and an LD mismatch estimate `s` within 1e-6. float64 is the default.
 
-None of these regions has real GWAS Z-scores. `validation/loci.sbatch` compares susie-torch with susieR on 20 loci of the Alzheimer's disease GWAS of [Bellenguez et al. (2022)](https://doi.org/10.1038/s41588-022-01024-z), an open GWAS Catalog file, fitted as gwas2atlas fits them; it has not been run yet. Details are in [validation/README.md](validation/README.md).
+float32 gave the same credible sets and convergence flags in every fit, but its numbers do not match susieR's. At the APOE locus its PIPs differed by 2.8e-3 on the CPU and 1.1e-4 on the H200, and its `s` missed the criterion at 16 of the 20 loci on the CPU and all 20 on the H200, by up to 2.9e-5. On simulated regions, one region missed the PIP criterion on each device, by up to 1.9e-6. Details are in [validation/README.md](validation/README.md).
 
 ## Differences from `susieR::susie_rss`
 
