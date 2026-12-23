@@ -102,7 +102,8 @@ def environment(device, args, rscript=None, susie_fast=None):
         env["susie_fast"] = command(susie_fast, "--version")
         if env["susie_fast"] is None:
             raise SystemExit(f"{susie_fast} does not run")
-    return env
+    home = str(Path.home())
+    return {k: v.replace(home, "~") if isinstance(v, str) else v for k, v in env.items()}
 
 
 def sizes(args):
