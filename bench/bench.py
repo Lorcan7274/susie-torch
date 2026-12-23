@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "validation"))
 
 import batch  # noqa: E402
 
-from susie_torch import fit_batch  # noqa: E402
+from susie_torch import fit_batch, stages as stage_settings  # noqa: E402
 
 SIZES = {spec["p"]: name for name, spec in batch.SETS.items() if spec["source"] == "ukbb"}
 N = 200000
@@ -289,6 +289,7 @@ def runs(G, max_masked):
 def batch_runs(args):
     """fit_batch on one region, on batches of regions that share each block, and on batches with a mask per region."""
     check_cache(args)
+    stage_settings.RESET_HOST_PEAK = True
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise SystemExit("no CUDA device; --device cpu runs the same steps on the CPU")

@@ -30,10 +30,10 @@ BATCHES=${BATCHES:-1,8,64,256,1024}
 VALIDATE_ONLY=${VALIDATE_ONLY:-0}
 [ "$VALIDATE_ONLY" = 1 ] && FULL=1
 
+"$PYTHON" -m pytest -q -rs tests | tee "$OUT/tests.txt"
+
 if [ "$VALIDATE_ONLY" != 1 ]; then
   "$PYTHON" bench/bench.py prepare --cache "$CACHE" --work "$WORK/bench" --no-download --batches "$BATCHES"
-
-  "$PYTHON" -m pytest -q -rs tests | tee "$OUT/tests.txt"
 
   start=$SECONDS
   for rep in 1 2 3 4 5 6; do
@@ -66,6 +66,11 @@ done
   --out "$OUT/sim-refblas-cuda-float64.jsonl" | tail -3 | tee "$OUT/sim-refblas-cuda-float64.txt"
 
 if [ "${FULL:-0}" = 1 ]; then
+  for dtype in float64 float32; do
+    "$PYTHON" -m validation.sim compare --work "$WORK/sim" --ref validation/reference/sim-defaults --device cuda \
+      --scaled-prior-variance 0.2 --xcorr cov2cor --dtype $dtype --out "$OUT/sim-defaults-cuda-$dtype.jsonl" \
+      | tail -3 | tee "$OUT/sim-defaults-cuda-$dtype.txt"
+  done
   for run in sim-openblas:float64 sim-refblas:float32; do
     ref=${run%:*} dtype=${run#*:}
     "$PYTHON" -m validation.sim compare --work "$WORK/sim" --ref validation/reference/$ref --device cuda \
