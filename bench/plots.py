@@ -83,7 +83,9 @@ def frame(rows):
     for r in rows:
         st = r.get("stages", {})
         sec = {k: st[k]["seconds"] if k in st else math.nan for k in ("load", "ld_check", "fit")}
-        extra = (r.get("read_seconds") or 0) + (r.get("load_seconds") or 0) if r["mode"] == "batch" else 0.0
+        # runs over several regions share one read of the block from disk, as command-line runs share the page cache
+        read = 0.0 if "region" in r else (r.get("read_seconds") or 0)
+        extra = read + (r.get("load_seconds") or 0) if r["mode"] == "batch" else 0.0
         sec["load"] = (0.0 if math.isnan(sec["load"]) else sec["load"]) + extra
         seconds = r.get("seconds", math.nan) + extra
         out.append({"engine": series(r), "mode": r["mode"], "p": r["p"], "G": r["G"], "masks": r.get("masks", "none"),
@@ -237,11 +239,11 @@ def validation_rows(folder, gpu):
     return recs
 
 
-def zero_and_log(ax, low):
-    """A log axis from low to 1e-5, with exact matches in a column of their own, labelled 0 and set apart by a gap;
+def zero_and_log(ax, low, high):
+    """A log axis from low to high, with exact matches in a column of their own, labelled 0 and set apart by a gap;
     returns where that column is."""
     zero = low / 1e3
-    ax.set(xscale="log", xlim=(zero / 3, 1e-5))
+    ax.set(xscale="log", xlim=(zero / 3, high))
     ax.axvspan(zero * 3, low / 3, color=plt.rcParams["figure.facecolor"], linewidth=0, zorder=0.6)
     ticks = [10.0 ** e for e in range(-6, round(math.log10(low)) - 1, -6)][::-1]
     ax.xaxis.set_major_locator(FixedLocator([zero, *ticks]))
@@ -258,10 +260,11 @@ def accuracy(sources, out):
     devices = [d for d in DEVICES if d in set(df["device"])]
     nonzero = df.loc[df["dpip"] > 0, "dpip"]
     low = 10.0 ** (math.floor(math.log10(nonzero.min())) - 1)
+    high = max(1e-5, 10.0 ** math.ceil(math.log10(df["dpip"].max())))
     fig, axes = plt.subplots(1, 2, figsize=(7.6, 0.55 * len(rows) + 1.2), sharey=True)
     labelled = set()
     for ax, precision in zip(axes, ("float64", "float32")):
-        zero = zero_and_log(ax, low)
+        zero = zero_and_log(ax, low, high)
         part = df[df["precision"] == precision]
         for i, row in enumerate(rows):
             for j, device in enumerate(devices):
