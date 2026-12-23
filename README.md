@@ -1,9 +1,7 @@
 # susie-torch
 
-SuSiE fine-mapping of GWAS summary statistics in PyTorch, on a GPU or the CPU.
+SuSiE fine-mapping of GWAS summary statistics in PyTorch (CPU & GPU), 80× faster than susieR on an NVIDIA H200 with the same PIPs and credible sets.
 
-<h3 align="center">80× faster than susieR on an NVIDIA H200</h3>
-<p align="center">A 16,000-variant region in 3.6 s, against 291 s for susieR on 8 CPU cores,<br>with the same PIPs and credible sets as susieR 0.12.35.</p>
 
 <p align="center"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="bench/figures/one_region-dark.svg">
