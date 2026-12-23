@@ -3,6 +3,7 @@
 one_region.svg: seconds to fine-map one region against block size, whole run and model fit alone.
 many_regions.svg: regions per hour against how many regions share one block, with the LD check and without.
 accuracy.svg: the largest PIP difference from susieR in each fit of every comparison, float64 and float32.
+Each also comes as NAME-dark.svg, for GitHub's dark mode.
 """
 import argparse
 import glob
@@ -24,27 +25,33 @@ sys.path.insert(0, str(ROOT / "bench"))
 
 from bench import load_rows  # noqa: E402
 
-# four of the pitayasmoothie-light colours and a sea green, which the palette validator passes together on its grey
-# background; R with reference BLAS is grey context
-STYLE = ROOT / "bench" / "pitayasmoothie-light.mplstyle"
-FONT = ROOT / "bench" / "fonts" / "Overpass-Regular.ttf"
-ENGINES = {
-    "R, reference BLAS": "#8c8c8c",
-    "R, OpenBLAS": "#18c0c4",
-    "susie_fast": "#f3907e",
-    "susie-torch, CPU": "#7A76C2",
-    "susie-torch, RTX 4070 Laptop": "#2e8b57",
-    "susie-torch, H200": "#f62196",
+# pitayasmoothie's colours and a sea green, which the palette validator passes together on each theme's panels (the
+# dark ones are brighter than its lightness band, as the theme draws them); R with reference BLAS is grey context
+THEMES = {
+    "light": (ROOT / "bench" / "pitayasmoothie-light.mplstyle", {
+        "R, reference BLAS": "#8c8c8c", "R, OpenBLAS": "#18c0c4", "susie_fast": "#f3907e",
+        "susie-torch, CPU": "#7A76C2", "susie-torch, RTX 4070 Laptop": "#2e8b57", "susie-torch, H200": "#f62196"}),
+    "dark": (ROOT / "bench" / "pitayasmoothie-dark.mplstyle", {
+        "R, reference BLAS": "#9a9a9a", "R, OpenBLAS": "#18c0c4", "susie_fast": "#f3907e",
+        "susie-torch, CPU": "#A267F5", "susie-torch, RTX 4070 Laptop": "#2e8b57", "susie-torch, H200": "#f62196"}),
 }
+FONT = ROOT / "bench" / "fonts" / "Overpass-Regular.ttf"
+ENGINES = dict(THEMES["light"][1])
 SHOWN = ["R, reference BLAS", "R, OpenBLAS", "susie_fast", "susie-torch, CPU", "susie-torch, H200"]
 FORMAT = ["svg"]
+SUFFIX = [""]
 
 
-def style():
+def style(theme="light"):
+    """Each figure is drawn twice, the dark copy for readers in dark mode, both on a transparent page."""
     plt.rcdefaults()
     font_manager.fontManager.addfont(str(FONT))
-    plt.style.use(STYLE)
+    sheet, colors = THEMES[theme]
+    plt.style.use(sheet)
+    ENGINES.update(colors)
+    SUFFIX[0] = "" if theme == "light" else "-dark"
     plt.rcParams.update({
+        "figure.facecolor": "none", "savefig.facecolor": "none",
         "font.family": "sans-serif", "font.sans-serif": ["Overpass"], "mathtext.fontset": "custom",
         **{f"mathtext.{k}": "Overpass" for k in ("rm", "it", "bf", "bfit", "sf", "tt", "cal")},
         "axes.formatter.use_mathtext": True, "axes.unicode_minus": True, "svg.fonttype": "path",
@@ -137,7 +144,7 @@ def finish(fig, axes, title):
 
 
 def save(fig, out, name):
-    fig.savefig(out / f"{name}.{FORMAT[0]}", metadata={"Date": None} if FORMAT[0] == "svg" else None)
+    fig.savefig(out / f"{name}{SUFFIX[0]}.{FORMAT[0]}", metadata={"Date": None} if FORMAT[0] == "svg" else None)
     plt.close(fig)
 
 
@@ -244,7 +251,7 @@ def zero_and_log(ax, low, high):
     returns where that column is."""
     zero = low / 1e3
     ax.set(xscale="log", xlim=(zero / 3, high))
-    ax.axvspan(zero * 3, low / 3, color=plt.rcParams["figure.facecolor"], linewidth=0, zorder=0.6)
+    ax.axvspan(zero * 3, low / 3, color=plt.rcParams["grid.color"], linewidth=0, zorder=0.6)
     ticks = [10.0 ** e for e in range(-6, round(math.log10(low)) - 1, -6)][::-1]
     ax.xaxis.set_major_locator(FixedLocator([zero, *ticks]))
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: "0" if v == zero else f"$10^{{{round(math.log10(v))}}}$"))
@@ -278,7 +285,7 @@ def accuracy(sources, out):
                            color=ENGINES[DEVICES[device]], label=label, zorder=2)
             if part[part["row"] == row].empty:
                 ax.text(1e-20, i, "not run", va="center", fontsize=8, color="#888888")
-        ax.axvline(1e-6, color="black", linewidth=0.8, linestyle="--", label="1e-6 criterion")
+        ax.axvline(1e-6, color=plt.rcParams["text.color"], linewidth=0.8, linestyle="--", label="1e-6 criterion")
         ax.set(ylim=(len(rows) - 0.5, -0.5), title=precision, xlabel="Largest PIP difference from susieR")
         ax.set_yticks(range(len(rows)), rows)
     finish(fig, axes, "Agreement with susieR, one point per fit")
@@ -301,18 +308,19 @@ def main():
     ap.add_argument("--format", choices=["svg", "png", "pdf"], default="svg")
     args = ap.parse_args()
     FORMAT[0] = args.format
-    style()
     files = [f for f in (args.results or sorted(glob.glob(str(ROOT / "bench" / "results" / "*.jsonl"))))
              if not Path(f).name.startswith("ld-schur")]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     df = frame(load_rows(files))
-    one_region(df, out)
-    many_regions(df, out, args.size)
     sources = [(args.validation, args.validation_gpu)]
     if args.h200_validation and Path(args.h200_validation).is_dir():
         sources.append((args.h200_validation, "H200"))
-    accuracy(sources, out)
+    for theme in THEMES:
+        style(theme)
+        one_region(df, out)
+        many_regions(df, out, args.size)
+        accuracy(sources, out)
     print("\n".join(str(p) for p in sorted(out.glob(f"*.{args.format}"))))
 
 
