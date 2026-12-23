@@ -2,7 +2,13 @@
 
 SuSiE fine-mapping of GWAS summary statistics in PyTorch, on a GPU or the CPU.
 
-susie-torch gives the same PIPs and credible sets as susieR 0.12.35, and fits many GWAS that share an LD matrix in one call. A 16,000-variant region takes 3.6 s on an NVIDIA H200 and 291 s in susieR on 8 CPU cores.
+**On an NVIDIA H200, susie-torch fine-maps a 16,000-variant region 80 times faster than susieR: 3.6 s against 291 s.** It gives the same PIPs and credible sets as susieR 0.12.35, and on one shared LD block it fits 90,920 regions an hour, against susieR's 49.
+
+| One 16,000-variant region | Seconds |
+|---|---:|
+| susieR 0.12.35, 8 CPU cores | 291 |
+| susie-torch, 8 CPU cores | 130 |
+| susie-torch, NVIDIA H200 | **3.6** |
 
 <p align="center"><img src="bench/figures/one_region.svg" alt="Seconds per region against LD block size for each engine" width="720"></p>
 
