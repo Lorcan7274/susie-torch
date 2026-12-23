@@ -15,8 +15,9 @@ susie_torch <- function(z, R, n, L = 10, coverage = 0.95, prior_weights = NULL,
     mask <- as.matrix(mask)
     storage.mode(mask) <- "logical"
   }
+  susie <- module()
   torch <- reticulate::import("torch", convert = FALSE)
-  out <- python$fit_batch(Z, R, n, L = as.integer(L), scaled_prior_variance = scaled_prior_variance,
+  out <- susie$fit_batch(Z, R, n, L = as.integer(L), scaled_prior_variance = scaled_prior_variance,
                           prior_weights = prior_weights, estimate_residual_variance = estimate_residual_variance,
                           coverage = coverage, min_abs_corr = min_abs_corr, max_iter = as.integer(max_iter),
                           tol = tol, check_ld = check_ld, mask = mask, susier = susier, device = device,

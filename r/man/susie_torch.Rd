@@ -4,7 +4,8 @@
 \description{
 Fits SuSiE to Z-scores and an LD matrix with the Python package susie-torch, on a GPU or the CPU. With the
 defaults the result is what \code{susieR::susie_rss(z, R, n)} gives in susieR 0.12.35, except that a credible set's
-purity is checked over every pair of its variants, where susieR samples 100 variants of a larger set.
+purity is checked over every pair of its variants, where susieR samples 100 variants of a larger set. Each fit also
+estimates the LD mismatch as \code{susieR::estimate_s_rss} does, unless \code{check_ld = FALSE}.
 }
 \usage{
 susie_torch(z, R, n, L = 10, coverage = 0.95, prior_weights = NULL,
@@ -29,7 +30,7 @@ per column.}
 region is then fitted as if the variant were not in \code{R}, and its PIP is \code{NaN}.}
 \item{susier}{\code{"0.12.35"}, or \code{"0.14.2"} to weigh prior weights as susieR 0.14.2 does.}
 \item{device}{\code{"cuda"}, \code{"cuda:1"} or \code{"cpu"}; \code{NULL} uses a GPU when there is one.}
-\item{dtype}{\code{"float64"}, or \code{"float32"}, which is faster on most GPUs and less exact.}
+\item{dtype}{\code{"float64"}, or \code{"float32"}, which halves the memory of the LD matrix and is less exact.}
 }
 \value{
 For a vector \code{z}, an object of class \code{c("susietorch", "susie")} with susieR's fields (\code{pip},
@@ -42,7 +43,7 @@ credible set, \code{NaN} outside every set. It stops with susieR's message where
 \examples{
 \dontrun{
 R <- 0.9^abs(outer(1:200, 1:200, "-"))
-z <- drop(R \%*\% replace(numeric(200), 50, 7)) + rnorm(200)
+z <- drop(R \%*\% replace(numeric(200), 50, 7) + t(chol(R)) \%*\% rnorm(200))
 fit <- susie_torch(z, R, n = 50000)
 fit$sets$cs
 susieR::susie_plot(fit, y = "PIP")

@@ -7,8 +7,9 @@ Description: Fine-maps GWAS regions from summary statistics with the Python pack
     can summarise and plot.
 License: MIT + file LICENSE
 URL: https://github.com/lorcan7274/susie-torch
+BugReports: https://github.com/lorcan7274/susie-torch/issues
 Encoding: UTF-8
 Imports: reticulate (>= 1.41), stats, utils
 Suggests: susieR, testthat (>= 3.0.0)
 Config/testthat/edition: 3
-SystemRequirements: Python (>= 3.10) with PyTorch (>= 2.1)
+SystemRequirements: Python (>= 3.10) with PyTorch (>= 2.3)
