@@ -148,7 +148,8 @@ def compare(args):
             Z, mask, prior = f["Z"], f["mask"], f["prior"]
         settings = meta["settings"]
         get = lambda k: np.array([c[k] for c in settings])  # noqa: E731
-        out = fit_batch(Z, ld, get("n"), L=get("L"), estimate_residual_variance=get("erv"), coverage=get("coverage"),
+        out = fit_batch(Z, ld, get("n"), L=get("L"), scaled_prior_variance=1e-4, xcorr="unscaled",
+                        estimate_residual_variance=get("erv"), coverage=get("coverage"),
                         check_ld=get("check_ld"), mask=mask, susier=args.susier, ld_check_mode=args.ld_check_mode,
                         device=args.device,
                         dtype=getattr(torch, args.dtype),

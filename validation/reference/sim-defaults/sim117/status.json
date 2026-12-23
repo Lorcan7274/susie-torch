@@ -1,0 +1,10 @@
+{
+ "returncode": 0,
+ "seconds": 7.546891260999928,
+ "stderr": "WARNING: The matrix R is not positive semidefinite. Negative eigenvalues are set to zero\nHINT: For large R or large XtX, consider installing the Rfast package for better performance.\n",
+ "inputs": {
+  "z.txt": "1ab4ff44442e33cb9aefc0567c61afb407260e223be07ad287a57a5c1feecd14",
+  "ld.f32": "be692b0afb3d8eb9954d03a45a5ade8adfb5aeac5353ec3a90167080dc521b2c",
+  "prior.txt": "b75fcc46efc5a04155f9e102a7744e08e25780e00881323a0da776a85a451118"
+ }
+}

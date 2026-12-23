@@ -51,7 +51,8 @@ def compare(args):
         if sums != r_status["inputs"]:
             rows.append({"id": case["id"], "agree": False, "note": "inputs differ from the reference's"})
             continue
-        status, prefix, result = common.run_torch(work, case, args.device, args.dtype, args.threads, args.susier)
+        status, prefix, result = common.run_torch(work, case, args.device, args.dtype, args.threads, args.susier,
+                                                  args.scaled_prior_variance, args.xcorr)
         row = {"id": case["id"], **{k: case[k] for k in ("p", "L", "causal", "erv", "check_ld", "prior", "duplicates")},
                **common.compare(ref_dir, prefix, status, r_status, None if result is None else result.s)}
         rows.append(row)
@@ -92,6 +93,9 @@ def main():
     ap.add_argument("--dtype", default="float64")
     ap.add_argument("--threads", type=int)
     ap.add_argument("--susier", default="0.12.35", help="the susieR release the reference ran")
+    ap.add_argument("--scaled-prior-variance", type=float, default=1e-4,
+                    help="the starting prior variance the reference used: susie_rss.R's 1e-4, or susieR's own 0.2")
+    ap.add_argument("--xcorr", default="unscaled", help="unscaled for susie_rss.R, cov2cor for susieR's susie_rss")
     ap.add_argument("--only", help="comma-separated case ids")
     ap.add_argument("--out", help="write one JSON row per case here")
     args = ap.parse_args()

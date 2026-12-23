@@ -1,0 +1,9 @@
+{
+ "returncode": 0,
+ "seconds": 6.20850831100006,
+ "stderr": "WARNING: The matrix R is not positive semidefinite. Negative eigenvalues are set to zero\nHINT: For estimate_residual_variance = TRUE, please check that R is the \"in-sample\" LD matrix; that is, the correlation matrix obtained using the exact same data matrix X that was used for the other summary statistics. Also note, when covariates are included in the univariate regressions that produced the summary statistics, also consider removing these effects from X before computing R.\nHINT: For large R or large XtX, consider installing the Rfast package for better performance.\n",
+ "inputs": {
+  "z.txt": "fedfd8cb7eb4195b3b281951143609ae8ad7c6cee19b840abc4023d5cd5cb014",
+  "ld.f32": "31932bf12068cd2084b46225d34d45032cddb89b25ad6d4032a84774cfe87380"
+ }
+}

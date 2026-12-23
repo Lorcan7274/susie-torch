@@ -1,0 +1,9 @@
+{
+ "returncode": 1,
+ "seconds": 1.890410293999821,
+ "stderr": "WARNING: The matrix R is not positive semidefinite. Negative eigenvalues are set to zero\nHINT: For estimate_residual_variance = TRUE, please check that R is the \"in-sample\" LD matrix; that is, the correlation matrix obtained using the exact same data matrix X that was used for the other summary statistics. Also note, when covariates are included in the univariate regressions that produced the summary statistics, also consider removing these effects from X before computing R.\nError in susie_suff_stat(XtX = XtX, Xty = Xty, n = n, yty = (n - 1) *  : \n  Estimating residual variance failed: the estimated value is negative\nCalls: susie_rss -> susie_suff_stat\nExecution halted\n",
+ "inputs": {
+  "z.txt": "d5572a74fe08c605a25edc86d3749158ad4f4f33b1c6aef37b3f3b42862c961d",
+  "ld.f32": "1836db50dd77daaca7d9c10a1577a89197ccf476f5f255e9e5942ca401bea232"
+ }
+}

@@ -84,12 +84,14 @@ def read_text(path):
         return fh.read().strip()
 
 
-def run_torch(work, case, device, dtype, threads=None, susier="0.12.35"):
-    """Our CLI on the same files; (status, prefix) with status 0 or the FitError message."""
+def run_torch(work, case, device, dtype, threads=None, susier="0.12.35", prior_variance=1e-4, xcorr="unscaled"):
+    """Our CLI on the same files, with the starting prior variance and the purity matrix of the reference
+    (susie_rss.R's unless told otherwise); (status, prefix) with status 0 or the FitError message."""
     prefix = Path(work) / f"t_{device}_{dtype}"
     for ext in (".susie.tsv", ".susie.lambda.txt"):
         Path(f"{prefix}{ext}").unlink(missing_ok=True)
-    argv = arguments(work, case, prefix) + ["--device", device, "--dtype", dtype, "--susier", susier]
+    argv = arguments(work, case, prefix) + ["--device", device, "--dtype", dtype, "--susier", susier,
+                                            "--scaled-prior-variance", repr(prior_variance), "--xcorr", xcorr]
     if threads:
         argv += ["--threads", str(threads)]
     try:

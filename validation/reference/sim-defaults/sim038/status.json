@@ -1,0 +1,9 @@
+{
+ "returncode": 0,
+ "seconds": 1.802647529000069,
+ "stderr": "HINT: For estimate_residual_variance = TRUE, please check that R is the \"in-sample\" LD matrix; that is, the correlation matrix obtained using the exact same data matrix X that was used for the other summary statistics. Also note, when covariates are included in the univariate regressions that produced the summary statistics, also consider removing these effects from X before computing R.\n",
+ "inputs": {
+  "z.txt": "1f69687ba2f40b75a7c71a39df2114bc50897a59e348b7dc8e15c79ea055b9dc",
+  "ld.f32": "b053cb31126ba355ddbb16e4ba67e7d703cc80aeb37579a11fb6bef89dbf9264"
+ }
+}

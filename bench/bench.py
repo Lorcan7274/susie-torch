@@ -207,12 +207,13 @@ def thread_env(threads):
 
 
 def engine_command(engine, args, work, z, prefix, size, check_ld=True):
-    """The command that fine-maps one region with z (a file of Z-scores) on the block in work, as susie_rss.R does."""
+    """The command that fine-maps one region with z (a file of Z-scores) on the block in work, as susie_rss.R does,
+    PolyFun's starting prior variance of 1e-4 included."""
     common = [str(z), str(work / "ld.f32"), str(N), "10", "0.95", str(prefix), "none", "FALSE",
               "TRUE" if check_ld else "FALSE"]
     if engine == "torch":
         return [sys.executable, "-m", "susie_torch", *common, "--device", "cpu", "--threads", str(args.threads),
-                "--stats", f"{prefix}.timing.json"]
+                "--scaled-prior-variance", "1e-4", "--xcorr", "unscaled", "--stats", f"{prefix}.timing.json"]
     if engine == "r":
         return [args.rscript, str(ROOT / "bench" / "susie_rss_timed.R"), *common]
     table = Path(f"{prefix}.z.tsv")
@@ -301,7 +302,8 @@ def batch_runs(args):
     Gs = batches(args)
     warm = torch.eye(256, dtype=torch.float64) * 0.5 + 0.5 / 256
     for masks, mode in runs(Gs[0], args.max_masked):
-        fit_batch(np.ones((256, 2)), warm, N, mask=None if masks is None else np.arange(256) % 7 > 0,
+        fit_batch(np.ones((256, 2)), warm, N, scaled_prior_variance=1e-4, xcorr="unscaled",
+                  mask=None if masks is None else np.arange(256) % 7 > 0,
                   ld_check_mode=mode, device=device)
     deadline = time.monotonic() + 60 * args.minutes if args.minutes else math.inf
     peak = "peak_device_gib" if device.type == "cuda" else "peak_host_gib"
@@ -331,7 +333,8 @@ def batch_runs(args):
                     state = gpu_state(device)
                     start = time.perf_counter()
                     try:
-                        out = fit_batch(cols, X, N, mask=mask, ld_check_mode=mode, device=device)
+                        out = fit_batch(cols, X, N, scaled_prior_variance=1e-4, xcorr="unscaled", mask=mask,
+                                        ld_check_mode=mode, device=device)
                     except torch.OutOfMemoryError:
                         print(f"out of memory: {size} variants, batch {G}, {masks or 'no masks'}, {mode} LD check",
                               file=sys.stderr, flush=True)
