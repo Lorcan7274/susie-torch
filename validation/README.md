@@ -16,7 +16,17 @@ On the 138 simulated regions below that both releases fit, 0.14.2's PIPs differe
 
 ## Validation
 
-Every comparison ran gwas2atlas's `susie_rss.R` (copied unchanged to `validation/susie_rss.R`) on the same input files. The criteria were a PIP difference of at most 1e-6 for every variant; identical credible-set labels; the same converged flag; `s` within 1e-6 of susieR's printed value; and, where susieR stopped, the same error message.
+### At susieR's defaults
+
+`validation/susie_rss_defaults.R` calls susieR's own `susie_rss(z, R, n)` and `estimate_s_rss(z, R, n)` at their defaults, apart from purity over every pair of a set's variants (`n_purity`), since susieR's random 100 make a larger set's fate depend on the seed. On the 143 simulated regions described below, susie-torch at its defaults met every criterion in float64 on the CPU: PIPs within 1.2e-8, the same credible sets with the same numbers in all 138 regions that fit, the same convergence flags, `s` within 4.9e-8, and the same error in the 5 where susieR stops. In float32, 142 met every criterion; one missed on PIPs, by 1.5e-6.
+
+```bash
+python -m validation.sim compare --work /tmp/sim --ref validation/reference/sim-defaults --scaled-prior-variance 0.2 --xcorr cov2cor
+```
+
+### With PolyFun's settings
+
+Every other comparison ran `validation/susie_rss.R`, a script that calls `susie_suff_stat` with PolyFun's starting prior variance of 1e-4 and then `susie_get_cs` on the LD matrix, on the same input files. susie-torch reproduces it with `scaled_prior_variance=1e-4` and `xcorr="unscaled"`. The criteria were a PIP difference of at most 1e-6 for every variant; identical credible-set labels; the same converged flag; `s` within 1e-6 of susieR's printed value; and, where susieR stopped, the same error message.
 
 | Comparison, float64 on the CPU | Fits | Largest PIP difference | Identical sets and labels | Same converged flag | Largest `s` difference | Same error |
 |---|---:|---:|---:|---:|---:|---:|
@@ -26,6 +36,8 @@ Every comparison ran gwas2atlas's `susie_rss.R` (copied unchanged to `validation
 | Masked columns fitted together on simulated LD, against susieR 0.12.35 on each column's submatrix | 50 | 1.8e-8 | 50 of 50 | 50 of 50 | 1e-16 | none stopped |
 | Masked columns fitted together on UK Biobank LD of 2,000 to 16,000 variants, same comparison | 20 | 1.6e-9 | 20 of 20 | 20 of 20 | 5e-12 | none stopped |
 | The same 70 masked columns with `ld_check_mode="approx"` | 70 | 1.8e-8 | 70 of 70 | 70 of 70 | 7.9e-5 | none stopped |
+
+The script and susieR's own functions differ on two of the 143 simulated regions, and susie-torch follows susieR. With n = 1, `estimate_s_rss` stops with an error where the script computes an `s`; with missing Z-scores, `estimate_s_rss` counts them as 0 where the script's `s` comes out as 1. So in the CPU result files those two regions miss on `s` alone, and the table's `s` column leaves them out. The GPU results below were recorded before susie-torch changed to follow susieR there.
 
 The simulated regions (`validation/simulate.py`) hold 8 to 2,000 variants, 0 to 8 causal variants and L from 1 to 20, with and without prior weights, residual-variance estimation and the LD check. Some have groups of perfectly correlated variants or flipped alleles. Seven more cover the error paths: two LD matrices no genotypes could give, all-zero prior weights, n = 1, two sets of missing Z-scores and a missing LD value; susieR stops on five of them. Each batch mixes masks hiding 0 to 30% of variants with per-column sample sizes, L, priors and settings. The UK Biobank blocks come from the Broad's UKBB LD windows through gwas2atlas's `align_to_ukb`; their Z-scores were drawn from the LD.
 
