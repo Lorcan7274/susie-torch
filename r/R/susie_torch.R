@@ -1,5 +1,5 @@
 susie_torch <- function(z, R, n, L = 10, coverage = 0.95, prior_weights = NULL,
-                        estimate_residual_variance = FALSE, check_ld = TRUE, scaled_prior_variance = 1e-4,
+                        estimate_residual_variance = FALSE, check_ld = TRUE, scaled_prior_variance = 0.2,
                         min_abs_corr = 0.5, max_iter = 100, tol = 1e-3, mask = NULL, susier = "0.12.35",
                         device = NULL, dtype = c("float64", "float32")) {
   dtype <- match.arg(dtype)

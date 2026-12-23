@@ -7,7 +7,7 @@ import warnings
 import numpy as np
 import torch
 
-from .fit import EIGEN_NAN, VERSIONS, fit_batch, pick_device, single
+from .fit import VERSIONS, fit_batch, pick_device, single
 from .ibss import FitError
 from .rformat import format_r
 from .stages import Stages
@@ -51,16 +51,22 @@ def write_results(prefix, result):
 
 
 def parser():
-    ap = argparse.ArgumentParser(prog="susie-torch", description="susie_rss.R of gwas2atlas, in PyTorch.")
-    ap.add_argument("z_file")
-    ap.add_argument("ld_f32")
-    ap.add_argument("n", type=float)
-    ap.add_argument("max_causal", type=lambda x: int(float(x)))
-    ap.add_argument("coverage", type=float)
+    ap = argparse.ArgumentParser(prog="susie-torch",
+                                 description="SuSiE fine-mapping of one region from Z-scores and an LD matrix; writes "
+                                             "OUT_PREFIX.susie.tsv and OUT_PREFIX.susie.lambda.txt.")
+    ap.add_argument("z_file", help="one Z-score per line; NA for a missing one")
+    ap.add_argument("ld_f32", help="the LD correlation matrix as raw float32")
+    ap.add_argument("n", type=float, help="GWAS sample size")
+    ap.add_argument("max_causal", type=lambda x: int(float(x)), help="L, the largest number of effects")
+    ap.add_argument("coverage", type=float, help="coverage of each credible set, e.g. 0.95")
     ap.add_argument("out_prefix")
     ap.add_argument("prior_file", help="a file of prior weights, or none")
-    ap.add_argument("estimate_residual_variance", type=logical)
-    ap.add_argument("check_ld", type=logical)
+    ap.add_argument("estimate_residual_variance", type=logical, help="TRUE or FALSE")
+    ap.add_argument("check_ld", type=logical, help="TRUE to estimate the LD mismatch s, or FALSE")
+    ap.add_argument("--scaled-prior-variance", type=float, default=0.2,
+                    help="each effect's starting prior variance (default 0.2, as susieR; PolyFun uses 1e-4)")
+    ap.add_argument("--xcorr", choices=["cov2cor", "unscaled"], default="cov2cor",
+                    help="measure purity on cov2cor(XtX), as susie_rss does (default), or on XtX / (n - 1)")
     ap.add_argument("--device", help="cpu, cuda or cuda:N (default: cuda if available)")
     ap.add_argument("--dtype", choices=["float64", "float32"], default="float64",
                     help="precision of the LD matrix and its products (default float64)")
@@ -80,16 +86,17 @@ def run(args):
         z = read_numbers(args.z_file)
         prior = None if args.prior_file == "none" else read_numbers(args.prior_file)
         X = read_ld(args.ld_f32, z.size, device, getattr(torch, args.dtype))
-    out = fit_batch(z, X, args.n, L=args.max_causal, prior_weights=None if prior is None else [prior],
+    out = fit_batch(z, X, args.n, L=args.max_causal, scaled_prior_variance=args.scaled_prior_variance,
+                    prior_weights=None if prior is None else [prior],
                     estimate_residual_variance=args.estimate_residual_variance, coverage=args.coverage,
-                    check_ld=args.check_ld, susier=args.susier, device=device, dtype=X.dtype)
+                    check_ld=args.check_ld, susier=args.susier, xcorr=args.xcorr, device=device, dtype=X.dtype)
     out.stats.pop("load", None)
     out.stats = {**stages.stats, **out.stats}
     out.stats["fit"]["niter"] = int(out.niter[0])
     if args.stats:
         with open(args.stats, "w") as fh:
             json.dump(out.stats, fh)
-    if out.error[0] != EIGEN_NAN:
+    if not (args.check_ld and out.error[0] is not None and math.isnan(out.s[0])):
         with open(f"{args.out_prefix}.susie.lambda.txt", "w") as fh:
             fh.write(("NA" if not args.check_ld else format_r(float(out.s[0]), digits=7)) + "\n")
     result = single(out, args.max_causal, args.check_ld, 100)

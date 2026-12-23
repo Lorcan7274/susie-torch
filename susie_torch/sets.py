@@ -27,17 +27,28 @@ def in_cs(x, coverage):
     return np.sort(order[:min(int((total < coverage).sum()) + 1, x.size)])
 
 
-def min_abs_corr(X, scale, pos, block_bytes=1 << 25):
-    """get_purity's minimum over every pair, on Xcorr = (scale * X) / scale as susie_rss.R forms it."""
+XCORR = ("cov2cor", "unscaled")
+
+
+def min_abs_corr(X, scale, pos, xcorr="cov2cor", block_bytes=1 << 25):
+    """get_purity's minimum over every pair of the variants pos. Xcorr is cov2cor(scale * X), as susie_rss forms
+    it, or for "unscaled" (scale * X) / scale; the two differ in the last bit, which orders sets tied in purity."""
     if pos.size == 1:
         return 1.0
     idx = torch.as_tensor(pos, device=X.device)
+    if xcorr == "cov2cor":
+        diagonal = X.diagonal().index_select(0, idx).to(torch.float64).cpu().numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inverse = torch.as_tensor(1.0 / np.sqrt(diagonal * scale), device=X.device)
     cols = torch.arange(pos.size, device=X.device)
     rows = max(1, block_bytes // (8 * pos.size))
     low = math.inf
     for start in range(0, pos.size - 1, rows):
         block = X.index_select(0, idx[start:start + rows]).index_select(1, idx).to(torch.float64)
-        block = (block * scale / scale).abs()
+        if xcorr == "cov2cor":
+            block = (inverse[start:start + rows, None] * (block * scale) * inverse[None, :]).abs()
+        else:
+            block = (block * scale / scale).abs()
         upper = cols[None, :] > torch.arange(start, start + block.shape[0], device=X.device)[:, None]
         value = block[upper].min().item()
         if math.isnan(value):
@@ -46,7 +57,7 @@ def min_abs_corr(X, scale, pos, block_bytes=1 << 25):
     return low
 
 
-def credible_sets(alpha, V, X, scale, coverage, index=None, min_abs_corr_threshold=0.5):
+def credible_sets(alpha, V, X, scale, coverage, index=None, min_abs_corr_threshold=0.5, xcorr="cov2cor"):
     """susie_get_cs with Xcorr given, dedup on and purity over all pairs: (effect, variants, purity) in susieR's order.
 
     alpha holds only the variants a column has; index maps them to rows of X.
@@ -62,7 +73,7 @@ def credible_sets(alpha, V, X, scale, coverage, index=None, min_abs_corr_thresho
         seen.add(key)
     pure = []
     for l in keep:
-        purity = min_abs_corr(X, scale, sets[l])
+        purity = min_abs_corr(X, scale, sets[l], xcorr)
         if purity >= min_abs_corr_threshold:
             pure.append((l, sets[l], purity))
     return sorted(pure, key=lambda t: -t[2])

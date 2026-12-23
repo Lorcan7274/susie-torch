@@ -11,24 +11,16 @@ region <- function(p = 200, n = 50000, seed = 1) {
 }
 
 reference <- function(z, R, n) {
-  z <- z * sqrt((n - 1) / (z^2 + n - 2))
-  fit <- susieR::susie_suff_stat(XtX = (n - 1) * R, Xty = sqrt(n - 1) * unname(z), yty = n - 1, n = n, L = 10,
-                                 scaled_prior_variance = 1e-4, estimate_residual_variance = FALSE,
-                                 standardize = FALSE, check_prior = TRUE, coverage = NULL)
-  fit$sets <- susieR::susie_get_cs(fit, Xcorr = R, coverage = 0.95, n_purity = nrow(R))
-  e <- eigen(R, symmetric = TRUE)
-  lambda <- ifelse(e$values < 1e-8, 0, e$values)
-  u2 <- drop(crossprod(e$vectors, z))^2
-  nll <- function(s) 0.5 * sum(log((1 - s) * lambda + s)) + 0.5 * sum(u2 / ((1 - s) * lambda + s))
-  fit$s <- stats::optim(0.5, nll, method = "Brent", lower = 0, upper = 1)$par
+  fit <- susieR::susie_rss(unname(z), R, n = n, n_purity = nrow(R))
+  fit$s <- susieR::estimate_s_rss(unname(z), R, n = n)
   fit
 }
 
-test_that("one region matches susie_rss.R's susieR fit", {
+test_that("one region matches susieR's susie_rss and estimate_s_rss", {
   d <- region()
   fit <- susie_torch(d$z, d$R, d$n, device = "cpu")
   ref <- reference(d$z, d$R, d$n)
-  expect_lt(max(abs(fit$pip - susieR::susie_get_pip(ref))), 1e-6)
+  expect_lt(max(abs(fit$pip - ref$pip)), 1e-6)
   expect_equal(fit$sets$cs, ref$sets$cs)
   expect_equal(fit$sets$purity, ref$sets$purity, tolerance = 1e-6)
   expect_equal(fit$lbf, ref$lbf, tolerance = 1e-6)

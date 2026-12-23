@@ -9,7 +9,7 @@ import torch
 
 from .ibss import F64, FitError, ibss
 from .ldcheck import MODES, estimate_s, has_nan
-from .sets import credible_sets, labels, pip, rsum
+from .sets import XCORR, credible_sets, labels, pip, rsum
 from .stages import Stages
 
 SQRT_EPS = math.sqrt(sys.float_info.epsilon)
@@ -20,7 +20,7 @@ EIGEN_NAN = "infinite or missing values in 'x'"
 
 @dataclass
 class Result:
-    """One region's fit: what susie_rss.R reports, and the fit behind it."""
+    """One region's fit: PIPs, credible-set numbers, convergence and LD mismatch, and the model behind them."""
     pip: np.ndarray
     cs: np.ndarray
     converged: bool
@@ -132,25 +132,29 @@ def mask_columns(mask, p, G):
     return None if m.all() else m
 
 
-def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, estimate_residual_variance=False,
+def fit_batch(Z, R, n, L=10, scaled_prior_variance=0.2, prior_weights=None, estimate_residual_variance=False,
               coverage=0.95, min_abs_corr=0.5, max_iter=100, tol=1e-3, check_ld=True, mask=None, susier="0.12.35",
-              ld_check_mode="exact", device=None, dtype=torch.float64):
-    """Fine-map G regions that share one LD matrix, each as gwas2atlas's susie_rss.R does.
+              ld_check_mode="exact", xcorr="cov2cor", device=None, dtype=torch.float64):
+    """Fine-map G regions that share one LD matrix, each as fit does one.
 
     Z: p x G Z-scores; R: p x p LD correlations, numpy or torch, never modified; n, L, coverage,
     estimate_residual_variance and check_ld: one value or one per column; prior_weights: None, one
     vector, a p x G matrix or a list of G vectors or Nones; mask: p x G (or length p) booleans, False
     where a column lacks a variant, which is then fitted as if it were not in R at all. susier picks
     the release to match: "0.12.35" or "0.14.2", which weighs priors as log(weight + sqrt(eps)).
-    ld_check_mode "exact" computes a masked column's s from its own submatrix, as susie_rss.R would;
+    ld_check_mode "exact" computes a masked column's s from its own submatrix, as estimate_s_rss would;
     "approx" computes it from one eigendecomposition of the full R shared by all columns. That is the same
     where R is positive definite, and moved s by up to 2e-4 on UK Biobank LD, which is not; it changes s only.
+    xcorr "cov2cor" measures a set's purity on cov2cor(XtX), as susie_rss does; "unscaled" measures it on
+    XtX / (n - 1), as a script that calls susie_get_cs itself does, which can number tied sets in another order.
     A column on which susieR would stop gets its message in error and NaN results; nothing is raised.
     """
     if susier not in VERSIONS:
         raise ValueError(f"susier must be one of {', '.join(VERSIONS)}")
     if ld_check_mode not in MODES:
         raise ValueError(f"ld_check_mode must be one of {', '.join(MODES)}")
+    if xcorr not in XCORR:
+        raise ValueError(f"xcorr must be one of {', '.join(XCORR)}")
     device = pick_device(device)
     stages = Stages(device)
     Z = np.asarray(Z, dtype=np.float64)
@@ -174,7 +178,7 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
     if check_ld.any():
         with stages("ld_check"):
             cols = np.flatnonzero(check_ld)
-            s[cols] = estimate_s(torch.as_tensor(Z[:, cols], device=device), X,
+            s[cols] = estimate_s(torch.as_tensor(np.nan_to_num(Z[:, cols], nan=0.0), device=device), X,
                                  None if present is None else present[:, cols], mode=ld_check_mode)
 
     with stages("fit"):
@@ -193,7 +197,7 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
             elif nan and own_nan[g] and check_ld[g]:
                 error[g], s[g] = EIGEN_NAN, math.nan
             elif n[g] <= 1:
-                error[g] = "n must be greater than 1"
+                error[g], s[g] = "n must be greater than 1", math.nan
             elif np.isinf(Xty[here, g]).any():
                 error[g] = "Input Xty contains infinite values"
             elif nan and own_nan[g]:
@@ -225,7 +229,7 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
             for j, g in enumerate(ok):
                 error[g] = out["error"][j]
         start = time.perf_counter()
-        result = collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, int(L.max()), p, G)
+        result = collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, int(L.max()), p, G, xcorr)
         sets_seconds = time.perf_counter() - start
     stages.stats["fit"]["sets_seconds"] = sets_seconds
     result.s = s
@@ -233,7 +237,7 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, est
     return result
 
 
-def collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, Lmax, p, G):
+def collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, Lmax, p, G, xcorr):
     """Every column's PIPs and credible sets, in a BatchResult; NaN where a variant or a fit is missing."""
     nan = math.nan
     res = BatchResult(pip=np.full((p, G), nan), cs=np.full((p, G), nan), converged=np.zeros(G, dtype=bool),
@@ -251,7 +255,8 @@ def collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, Lmax, p, G):
             continue
         idx, Lj = np.flatnonzero(keep[:, g]), Lg[g]
         a, V = alpha[:Lj, idx, j], out["V"][:Lj, j]
-        sets = credible_sets(a, V, X, n[g] - 1, coverage[g], index=idx, min_abs_corr_threshold=min_abs_corr)
+        sets = credible_sets(a, V, X, n[g] - 1, coverage[g], index=idx, min_abs_corr_threshold=min_abs_corr,
+                             xcorr=xcorr)
         res.pip[idx, g] = pip(a, V)
         res.cs[:, g] = labels(sets, p)
         res.converged[g], res.sigma2[g] = out["converged"][j], out["sigma2"][j]
@@ -263,22 +268,23 @@ def collect(out, ok, error, X, keep, Lg, n, coverage, min_abs_corr, Lmax, p, G):
     return res
 
 
-def fit(z, R, n, L=10, scaled_prior_variance=1e-4, prior_weights=None, estimate_residual_variance=False,
-        coverage=0.95, min_abs_corr=0.5, max_iter=100, tol=1e-3, check_ld=True, susier="0.12.35", device=None,
-        dtype=torch.float64):
-    """Fine-map one region as gwas2atlas's susie_rss.R does: susie_rss(z, R, n) with its settings.
+def fit(z, R, n, L=10, scaled_prior_variance=0.2, prior_weights=None, estimate_residual_variance=False,
+        coverage=0.95, min_abs_corr=0.5, max_iter=100, tol=1e-3, check_ld=True, susier="0.12.35",
+        xcorr="cov2cor", device=None, dtype=torch.float64):
+    """Fine-map one region as susieR's susie_rss(z, R, n) does, and estimate the LD mismatch as its estimate_s_rss.
 
-    z: Z-scores (length p); R: p x p LD correlations, numpy or torch, never modified; n: GWAS sample size.
-    The defaults are the script's; susieR's own scaled_prior_variance is 0.2 and its purity check samples
-    100 variants. Raises FitError where susieR stops with an error, and warns where it warns that IBSS
-    did not converge. fit_batch is this for many regions at once.
+    z: Z-scores (length p); R: p x p LD correlations with a unit diagonal, numpy or torch, never modified; n: GWAS
+    sample size. The defaults are susie_rss's, except that a credible set's purity is the smallest absolute
+    correlation over all its pairs of variants, where susieR samples 100 variants of a larger set. A missing
+    Z-score counts as 0. Raises FitError where susieR stops with an error, and warns where it
+    warns that IBSS did not converge. fit_batch is this for many regions at once.
     """
     z = np.asarray(z, dtype=np.float64).ravel()
     out = fit_batch(z[:, None], R, n, L=L, scaled_prior_variance=scaled_prior_variance,
                     prior_weights=None if prior_weights is None else [prior_weights],
                     estimate_residual_variance=estimate_residual_variance, coverage=coverage,
                     min_abs_corr=min_abs_corr, max_iter=max_iter, tol=tol, check_ld=check_ld, susier=susier,
-                    device=device, dtype=dtype)
+                    xcorr=xcorr, device=device, dtype=dtype)
     return single(out, L, check_ld, max_iter)
 
 

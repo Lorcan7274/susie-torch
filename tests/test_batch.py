@@ -84,9 +84,29 @@ def test_errors_stop_only_their_own_column():
 
 def test_fit_raises_where_susier_stops_and_keeps_s():
     z, R = region(6)
+    with pytest.raises(FitError, match="Prior weight") as e:
+        fit(z, R, 5000, prior_weights=np.zeros(z.size))
+    assert e.value.s is not None
     with pytest.raises(FitError, match="greater than 1") as e:
         fit(z, R, 1)
-    assert e.value.s is not None
+    assert e.value.s is None
+
+
+def test_missing_z_counts_as_zero():
+    z, R = region(6)
+    gap = z.copy()
+    gap[[4, 9]] = np.nan
+    a, b = fit(gap, R, 5000), fit(np.nan_to_num(gap), R, 5000)
+    assert a.s == b.s and np.array_equal(a.pip, b.pip)
+
+
+def test_xcorr_changes_only_the_last_bit_of_purity(batch):
+    Z, R, settings, out = batch
+    other = fit_batch(Z, R, **settings, xcorr="unscaled")
+    assert np.array_equal(out.pip, other.pip, equal_nan=True)
+    assert all(np.allclose(a, b, atol=1e-12) for a, b in zip(out.purity, other.purity))
+    with pytest.raises(ValueError, match="xcorr"):
+        fit_batch(Z, R, **settings, xcorr="R")
 
 
 def test_missing_ld_values_inside_and_outside_a_column():
@@ -216,7 +236,8 @@ def test_matches_susier(tmp_path, erv, check_ld):
                    capture_output=True)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assert main([*args, str(tmp_path / "t"), *tail, "--susier", SUSIER, "--device", "cpu"]) == 0
+        assert main([*args, str(tmp_path / "t"), *tail, "--susier", SUSIER, "--device", "cpu",
+                     "--scaled-prior-variance", "1e-4", "--xcorr", "unscaled"]) == 0
     r = [line.split("\t") for line in (tmp_path / "r.susie.tsv").read_text().splitlines()[1:]]
     t = [line.split("\t") for line in (tmp_path / "t.susie.tsv").read_text().splitlines()[1:]]
     assert max(abs(float(a[0]) - float(b[0])) for a, b in zip(r, t)) <= TOL
@@ -238,7 +259,24 @@ def test_lbf_matches_susier(tmp_path):
             'cat(sprintf("%.17g", f$lbf), sep = "\\n")')
     out = subprocess.run([RSCRIPT, "-e", code], cwd=tmp_path, capture_output=True, text=True, check=True)
     expected = np.array(out.stdout.split(), dtype=float)
-    assert np.allclose(fit(z, R, 5000, check_ld=False).lbf, expected, atol=1e-6)
+    assert np.allclose(fit(z, R, 5000, scaled_prior_variance=1e-4, check_ld=False).lbf, expected, atol=1e-6)
+
+
+@pytest.mark.skipif(SUSIER != "0.12.35", reason="needs Rscript with susieR 0.12.35")
+def test_defaults_match_susie_rss(tmp_path):
+    z, R = region(11, p=150, causal=3)
+    np.savetxt(tmp_path / "z.txt", z)
+    np.savetxt(tmp_path / "R.txt", R)
+    code = ('z <- scan("z.txt", quiet = TRUE); R <- matrix(scan("R.txt", quiet = TRUE), length(z)); '
+            "f <- susieR::susie_rss(z, R, n = 5000); cs <- rep(NA, length(z)); "
+            "for (i in rev(seq_along(f$sets$cs))) cs[f$sets$cs[[i]]] <- i; "
+            's <- susieR::estimate_s_rss(z, R, n = 5000); cat(sprintf("%.17g", c(s, f$pip, cs)), sep = "\\n")')
+    out = subprocess.run([RSCRIPT, "-e", code], cwd=tmp_path, capture_output=True, text=True, check=True)
+    expected = np.array([math.nan if v == "NA" else float(v) for v in out.stdout.split()])
+    ours = fit(z, R, 5000)
+    assert abs(ours.s - expected[0]) <= TOL
+    assert np.abs(ours.pip - expected[1:151]).max() <= TOL
+    assert np.array_equal(ours.cs, expected[151:], equal_nan=True) and np.isfinite(ours.cs).any()
 
 
 @pytest.mark.skipif(SUSIER not in ("0.12.35", "0.14.2"), reason="needs Rscript with susieR 0.12.35 or 0.14.2")

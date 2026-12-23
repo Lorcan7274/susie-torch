@@ -23,6 +23,6 @@ susieR::susie_plot(fit, y = "PIP")
 
 A matrix of Z-scores, one column per region on the same `R`, gives a list with one fit per column, and `mask` leaves out the variants a region lacks.
 
-The defaults are gwas2atlas's: `scaled_prior_variance = 1e-4`, and purity checked over every pair of variants in a set. `susieR::susie_rss` starts from 0.2 and checks a random 100 variants of a larger set.
+The defaults are `susieR::susie_rss`'s, except that purity is checked over every pair of variants in a set rather than a random 100, so results do not change between runs.
 
 A float64 LD check of 16,000 variants needs more than 8 GB of GPU memory; on a smaller GPU, use `dtype = "float32"` or `check_ld = FALSE`. `?susie_torch` lists every argument.
