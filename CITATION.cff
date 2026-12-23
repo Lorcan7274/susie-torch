@@ -1,0 +1,54 @@
+cff-version: 1.2.0
+message: If you use susie-torch, please cite it as below, and cite the SuSiE papers it implements.
+title: "susie-torch: SuSiE fine-mapping of GWAS summary statistics in PyTorch"
+type: software
+authors:
+  - family-names: Purcell
+    given-names: Lorcan
+version: 0.1.0
+date-released: "2026-12-23"
+license: MIT
+repository-code: https://github.com/lorcan7274/susie-torch
+url: https://github.com/lorcan7274/susie-torch
+keywords:
+  - fine-mapping
+  - SuSiE
+  - GWAS
+  - PyTorch
+  - GPU
+references:
+  - type: article
+    title: A simple new approach to variable selection in regression, with application to genetic fine mapping
+    authors:
+      - family-names: Wang
+        given-names: Gao
+      - family-names: Sarkar
+        given-names: Abhishek
+      - family-names: Carbonetto
+        given-names: Peter
+      - family-names: Stephens
+        given-names: Matthew
+    journal: Journal of the Royal Statistical Society Series B
+    volume: 82
+    issue: 5
+    start: 1273
+    end: 1300
+    year: 2020
+    doi: 10.1111/rssb.12388
+  - type: article
+    title: Fine-mapping from summary data with the "Sum of Single Effects" model
+    authors:
+      - family-names: Zou
+        given-names: Yuxin
+      - family-names: Carbonetto
+        given-names: Peter
+      - family-names: Wang
+        given-names: Gao
+      - family-names: Stephens
+        given-names: Matthew
+    journal: PLOS Genetics
+    volume: 18
+    issue: 7
+    start: e1010299
+    year: 2022
+    doi: 10.1371/journal.pgen.1010299
