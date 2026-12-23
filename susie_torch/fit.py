@@ -70,6 +70,17 @@ def pick_device(device=None):
     return torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
 
 
+def pick_dtype(dtype):
+    """torch.float64 or torch.float32, from a torch or numpy dtype or its name."""
+    try:
+        name = str(dtype).removeprefix("torch.") if isinstance(dtype, torch.dtype) else np.dtype(dtype).name
+    except TypeError:
+        name = None
+    if name not in ("float64", "float32"):
+        raise ValueError("dtype must be float64 or float32")
+    return getattr(torch, name)
+
+
 def adjust_z(z, n):
     """susie_rss.R's z <- z * sqrt((n - 1) / (z^2 + n - 2))."""
     z = np.asarray(z, dtype=np.float64)
@@ -79,10 +90,39 @@ def adjust_z(z, n):
 
 def as_matrix(R, device, dtype):
     """R on the device in dtype, copied only when it is not there already; R itself is never modified."""
-    X = R if torch.is_tensor(R) else torch.from_numpy(np.asarray(R))
+    if torch.is_tensor(R):
+        X = R
+    else:
+        a = np.asarray(R)
+        if a.dtype.kind not in "fiub":
+            raise TypeError("R must be a dense matrix of numbers: a numpy array or a torch tensor")
+        if any(step < 0 for step in a.strides):
+            a = np.ascontiguousarray(a)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="The given NumPy array is not writable")
+            X = torch.from_numpy(a)
     if X.ndim != 2 or X.shape[0] != X.shape[1]:
         raise ValueError("R must be a square matrix")
     return X.to(device=device, dtype=dtype)
+
+
+def as_correlations(X, tile=1024):
+    """X, or (X + X') / 2 with a warning where X is not symmetric, as susieR replaces it; warns too where the
+    diagonal is not 1, since susie_rss would standardize such a matrix and susie-torch does not."""
+    gap = 0.0
+    for i in range(0, X.shape[0], tile):  # tile by tile, so that the mirrored block is read from nearby memory
+        for j in range(i, X.shape[0], tile):
+            block = torch.nan_to_num(X[i:i + tile, j:j + tile] - X[j:j + tile, i:i + tile].T, nan=0.0).abs()
+            gap = max(gap, block.max().item())
+    if gap > 0:
+        warnings.warn(f"R is not symmetric (entries differ from their mirror by up to {gap:.2g}); "
+                      "using (R + R') / 2, as susieR does", stacklevel=4)
+        X = (X + X.T) / 2
+    off = torch.nan_to_num(X.diagonal() - 1, nan=0.0).abs().max().item() if X.shape[0] else 0.0
+    if off > 1e-6:
+        warnings.warn(f"R's diagonal differs from 1 by up to {off:.2g}; R should be a correlation matrix, and "
+                      "susie-torch does not standardize it as susie_rss does", stacklevel=4)
+    return X
 
 
 def nan_in_columns(X, present, rows=1024):
@@ -102,6 +142,23 @@ def per_column(x, G, name):
     if a.shape != (G,):
         raise ValueError(f"{name} must be one value or one per column")
     return a
+
+
+def numbers(x, G, name):
+    try:
+        a = per_column(x, G, name).astype(np.float64)
+    except (TypeError, ValueError):
+        a = np.full(G, math.nan)
+    if not np.isfinite(a).all():
+        raise ValueError(f"{name} must be a finite number")
+    return a
+
+
+def flags(x, G, name):
+    a = per_column(x, G, name)
+    if a.dtype.kind not in "biu":
+        raise ValueError(f"{name} must be True or False")
+    return a.astype(bool)
 
 
 def prior_columns(prior_weights, p, G):
@@ -155,30 +212,49 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=0.2, prior_weights=None, esti
         raise ValueError(f"ld_check_mode must be one of {', '.join(MODES)}")
     if xcorr not in XCORR:
         raise ValueError(f"xcorr must be one of {', '.join(XCORR)}")
-    device = pick_device(device)
+    device, dtype = pick_device(device), pick_dtype(dtype)
     stages = Stages(device)
     Z = np.asarray(Z, dtype=np.float64)
     Z = Z[:, None] if Z.ndim == 1 else Z
+    if Z.ndim != 2 or 0 in Z.shape:
+        raise ValueError("Z must hold at least one Z-score, as a vector or with one column per region")
     p, G = Z.shape
-    n = per_column(n, G, "n").astype(np.float64)
-    L = per_column(L, G, "L").astype(int)
-    coverage = per_column(coverage, G, "coverage").astype(np.float64)
-    erv = per_column(estimate_residual_variance, G, "estimate_residual_variance").astype(bool)
-    check_ld = per_column(check_ld, G, "check_ld").astype(bool)
+    n = numbers(n, G, "n")
+    L = numbers(L, G, "L").astype(int)
+    coverage = numbers(coverage, G, "coverage")
+    erv = flags(estimate_residual_variance, G, "estimate_residual_variance")
+    check_ld = flags(check_ld, G, "check_ld")
+    if (L < 1).any():
+        raise ValueError("L must be at least 1")
+    if not ((coverage > 0) & (coverage <= 1)).all():
+        raise ValueError("coverage must be above 0 and at most 1")
+    if not 0 <= scaled_prior_variance <= 1:
+        raise ValueError("scaled_prior_variance must be between 0 and 1")
+    if int(max_iter) < 1:
+        raise ValueError("max_iter must be at least 1")
+    if np.isinf(Z).any():
+        warnings.warn("Z holds infinite values; they count as 0 in the fit, as in susieR", stacklevel=3)
     priors = prior_columns(prior_weights, p, G)
     present = mask_columns(mask, p, G)
     keep = np.ones((p, G), dtype=bool) if present is None else present
+
+    for g, w in enumerate(priors):
+        if w is not None and (w[keep[:, g]] < 0).any():
+            raise ValueError(f"prior_weights must not be negative (column {g})" if G > 1 else
+                             "prior_weights must not be negative")
 
     with stages("load"):
         X = as_matrix(R, device, dtype)
         if X.shape[0] != p:
             raise ValueError(f"R is {X.shape[0]} x {X.shape[1]} but Z has {p} rows")
-    Z = adjust_z(Z, n[None, :])
+        X = as_correlations(X)
+    # a missing Z-score counts as 0, as in susie_rss and estimate_s_rss; an infinite one becomes missing here
+    Z = adjust_z(np.where(np.isnan(Z), 0.0, Z), n[None, :])
     s = np.full(G, math.nan)
     if check_ld.any():
         with stages("ld_check"):
             cols = np.flatnonzero(check_ld)
-            s[cols] = estimate_s(torch.as_tensor(np.nan_to_num(Z[:, cols], nan=0.0), device=device), X,
+            s[cols] = estimate_s(torch.as_tensor(Z[:, cols], device=device), X,
                                  None if present is None else present[:, cols], mode=ld_check_mode)
 
     with stages("fit"):
@@ -193,7 +269,7 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=0.2, prior_weights=None, esti
         for g in range(G):
             here = keep[:, g]
             if not here.any():
-                error[g] = "The column has no variants"
+                error[g], s[g] = "The column has no variants", math.nan
             elif nan and own_nan[g] and check_ld[g]:
                 error[g], s[g] = EIGEN_NAN, math.nan
             elif n[g] <= 1:
@@ -206,9 +282,10 @@ def fit_batch(Z, R, n, L=10, scaled_prior_variance=0.2, prior_weights=None, esti
                 error[g] = MASKED_NAN
             elif priors[g] is None:
                 prior[here, g] = 1.0 / here.sum()
-            elif not ((priors[g][here] != 0) & ~np.isnan(priors[g][here])).any():
-                error[g] = "missing value where TRUE/FALSE needed" if np.isnan(priors[g][here]).any() else \
-                    "Prior weight should greater than 0 for at least one variable."
+            elif not np.isfinite(priors[g][here]).all():
+                error[g] = "missing value where TRUE/FALSE needed"
+            elif not (priors[g][here] != 0).any():
+                error[g] = "Prior weight should greater than 0 for at least one variable."
             else:
                 prior[here, g] = priors[g][here] / rsum(priors[g][here])
         Xty[~keep | np.isnan(Xty)] = 0.0
@@ -273,11 +350,13 @@ def fit(z, R, n, L=10, scaled_prior_variance=0.2, prior_weights=None, estimate_r
         xcorr="cov2cor", device=None, dtype=torch.float64):
     """Fine-map one region as susieR's susie_rss(z, R, n) does, and estimate the LD mismatch as its estimate_s_rss.
 
-    z: Z-scores (length p); R: p x p LD correlations with a unit diagonal, numpy or torch, never modified; n: GWAS
-    sample size. The defaults are susie_rss's, except that a credible set's purity is the smallest absolute
-    correlation over all its pairs of variants, where susieR samples 100 variants of a larger set. A missing
-    Z-score counts as 0. Raises FitError where susieR stops with an error, and warns where it
-    warns that IBSS did not converge. fit_batch is this for many regions at once.
+    z: Z-scores (length p); R: p x p LD correlations, numpy or torch, never modified; n: GWAS sample size. The
+    defaults are susie_rss's, except that a credible set's purity is the smallest absolute correlation over all
+    its pairs of variants, where susieR samples 100 variants of a larger set. A missing Z-score counts as 0. An R
+    that is not symmetric is replaced by (R + R') / 2 with a warning, as in susieR; a diagonal that is not 1 only
+    warns, where susie_rss would standardize. Raises FitError where susieR stops with an error, ValueError for an
+    argument that makes no sense, and warns where susieR warns that IBSS did not converge. fit_batch is this for
+    many regions at once.
     """
     z = np.asarray(z, dtype=np.float64).ravel()
     out = fit_batch(z[:, None], R, n, L=L, scaled_prior_variance=scaled_prior_variance,
@@ -297,7 +376,7 @@ def single(out, L, check_ld, max_iter):
         raise e
     if not out.converged[0]:
         warnings.warn(f"IBSS algorithm did not converge in {max_iter} iterations!", stacklevel=3)
-    Lj = min(L, out.pip.shape[0])
+    Lj = min(int(L), out.pip.shape[0])
     return Result(pip=out.pip[:, 0], cs=out.cs[:, 0], converged=bool(out.converged[0]), s=s, sets=out.sets[0],
                   purity=out.purity[0], effects=out.effects[0], alpha=out.alpha[:Lj, :, 0], mu=out.mu[:Lj, :, 0],
                   mu2=out.mu2[:Lj, :, 0], V=out.V[:Lj, 0], lbf=out.lbf[:Lj, 0], sigma2=float(out.sigma2[0]),

@@ -1,12 +1,23 @@
-import resource
+import sys
 import time
 from contextlib import contextmanager
 
 import torch
 
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
+
+# Set to True to reset the process's peak-memory counter at each step, so that each step reports its own peak;
+# the command line's --stats and the benchmarks do.
+RESET_HOST_PEAK = False
+
 
 def host_peak_reset():
-    """Reset the process's peak resident memory where Linux allows it; False where it does not."""
+    """Reset the process's peak resident memory where asked to and Linux allows it; False otherwise."""
+    if not RESET_HOST_PEAK:
+        return False
     try:
         with open("/proc/self/clear_refs", "w") as fh:
             fh.write("5")
@@ -23,7 +34,9 @@ def host_peak_gib():
                     return int(line.split()[1]) / 2**20
     except OSError:
         pass
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20
+    if resource is None:
+        return float("nan")
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2**30 if sys.platform == "darwin" else 2**20)
 
 
 class Stages:

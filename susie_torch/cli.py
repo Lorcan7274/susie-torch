@@ -1,12 +1,14 @@
 import argparse
 import json
 import math
+import os
 import sys
 import warnings
 
 import numpy as np
 import torch
 
+from . import __version__, stages as stage_settings
 from .fit import VERSIONS, fit_batch, pick_device, single
 from .ibss import FitError
 from .rformat import format_r
@@ -22,22 +24,36 @@ def logical(text):
     return LOGICAL[text]
 
 
+def is_number(text):
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
 def read_numbers(path):
     """The numbers of a whitespace-separated text file, as R's scan() reads them."""
     with open(path) as fh:
-        return np.array([math.nan if w == "NA" else float(w) for w in fh.read().split()], dtype=np.float64)
+        words = fh.read().split()
+    bad = next((w for w in words if w != "NA" and ("_" in w or not is_number(w))), None)
+    if bad is not None:
+        raise ValueError(f"{path} must hold numbers only, one per line; it holds {bad!r}")
+    return np.array([math.nan if w == "NA" else float(w) for w in words], dtype=np.float64)
 
 
 def read_ld(path, m, device, dtype, chunk_bytes=1 << 26):
     """An m x m float32 file as R's readBin and dim<- lay it out (column-major), read in chunks onto the device."""
+    size = os.path.getsize(path)
+    if size != 4 * m * m:
+        raise ValueError(f"{path} is {size:,} bytes, but {m:,} Z-scores need a float32 matrix of {4 * m * m:,} bytes "
+                         f"({m:,} x {m:,} values with no header)")
     A = torch.empty((m, m), dtype=dtype, device=device)
     rows = max(1, chunk_bytes // (4 * m))
     with open(path, "rb") as fh:
         for start in range(0, m, rows):
             k = min(rows, m - start)
             block = np.fromfile(fh, dtype="<f4", count=k * m)
-            if block.size != k * m:
-                raise ValueError(f"{path} holds fewer than {m} x {m} float32 values")
             A[start:start + k] = torch.from_numpy(block.reshape(k, m)).to(device=device, dtype=dtype)
     return A.T
 
@@ -55,14 +71,15 @@ def parser():
                                  description="SuSiE fine-mapping of one region from Z-scores and an LD matrix; writes "
                                              "OUT_PREFIX.susie.tsv and OUT_PREFIX.susie.lambda.txt.")
     ap.add_argument("z_file", help="one Z-score per line; NA for a missing one")
-    ap.add_argument("ld_f32", help="the LD correlation matrix as raw float32")
+    ap.add_argument("ld_f32", help="the LD correlation matrix as raw float32: p x p values and no header")
     ap.add_argument("n", type=float, help="GWAS sample size")
     ap.add_argument("max_causal", type=lambda x: int(float(x)), help="L, the largest number of effects")
     ap.add_argument("coverage", type=float, help="coverage of each credible set, e.g. 0.95")
-    ap.add_argument("out_prefix")
+    ap.add_argument("out_prefix", help="the two output files are written as OUT_PREFIX plus an extension")
     ap.add_argument("prior_file", help="a file of prior weights, or none")
     ap.add_argument("estimate_residual_variance", type=logical, help="TRUE or FALSE")
     ap.add_argument("check_ld", type=logical, help="TRUE to estimate the LD mismatch s, or FALSE")
+    ap.add_argument("--version", action="version", version=f"susie-torch {__version__}")
     ap.add_argument("--scaled-prior-variance", type=float, default=0.2,
                     help="each effect's starting prior variance (default 0.2, as susieR; PolyFun uses 1e-4)")
     ap.add_argument("--xcorr", choices=["cov2cor", "unscaled"], default="cov2cor",
@@ -81,9 +98,12 @@ def run(args):
     if args.threads:
         torch.set_num_threads(args.threads)
     device = pick_device(args.device)
+    stage_settings.RESET_HOST_PEAK = bool(args.stats)
     stages = Stages(device)
     with stages("load"):
         z = read_numbers(args.z_file)
+        if not z.size:
+            raise ValueError(f"{args.z_file} holds no Z-scores")
         prior = None if args.prior_file == "none" else read_numbers(args.prior_file)
         X = read_ld(args.ld_f32, z.size, device, getattr(torch, args.dtype))
     out = fit_batch(z, X, args.n, L=args.max_causal, scaled_prior_variance=args.scaled_prior_variance,
@@ -112,6 +132,9 @@ def main(argv=None):
     except FitError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+    except (OSError, ValueError, TypeError) as e:  # a bad file or argument, not one of SuSiE's own errors
+        print(f"susie-torch: {e}", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -2,6 +2,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import warnings
 from pathlib import Path
 
@@ -98,6 +99,101 @@ def test_missing_z_counts_as_zero():
     gap[[4, 9]] = np.nan
     a, b = fit(gap, R, 5000), fit(np.nan_to_num(gap), R, 5000)
     assert a.s == b.s and np.array_equal(a.pip, b.pip)
+
+
+def test_infinite_z_counts_as_zero_in_the_fit_and_spoils_s():
+    z, R = region(6)
+    wild = z.copy()
+    wild[4] = np.inf
+    with pytest.warns(UserWarning, match="infinite"):
+        a = fit(wild, R, 5000)
+    wild[4] = 0.0
+    assert np.array_equal(a.pip, fit(wild, R, 5000).pip) and a.s > 0.99
+
+
+def test_asymmetric_r_is_made_symmetric_with_a_warning():
+    z, R = region(6)
+    lopsided = R + np.triu(np.random.default_rng(0).normal(0, 0.01, R.shape), 1)
+    before = lopsided.copy()
+    with pytest.warns(UserWarning, match="not symmetric"):
+        a = fit(z, lopsided, 5000)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        b = fit(z, (lopsided + lopsided.T) / 2, 5000)
+    assert np.array_equal(a.pip, b.pip) and a.s == b.s and np.array_equal(lopsided, before)
+
+
+def test_a_diagonal_that_is_not_one_warns():
+    z, R = region(6)
+    with pytest.warns(UserWarning, match="diagonal"):
+        fit(z, R * 1.5, 5000, check_ld=False)
+
+
+def test_r_may_be_read_only_reversed_or_float32():
+    z, R = region(6)
+    frozen = R.copy()
+    frozen.setflags(write=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        a, b = fit(z, frozen, 5000), fit(z[::-1], R[::-1, ::-1], 5000)
+        c = fit(z, R.astype(np.float32), 5000, dtype="float32")
+    assert np.array_equal(a.pip, fit(z, R, 5000).pip) and np.allclose(a.pip, b.pip[::-1], atol=1e-8)
+    assert np.allclose(a.pip, c.pip, atol=1e-3)
+
+
+@pytest.mark.parametrize("change, message", [
+    (dict(prior_weights=-np.ones(120)), "prior_weights must not be negative"),
+    (dict(dtype=torch.float16), "dtype must be float64 or float32"),
+    (dict(dtype="int32"), "dtype must be float64 or float32"),
+    (dict(coverage=95), "coverage"), (dict(coverage=math.nan), "coverage"),
+    (dict(L=0), "L must be at least 1"), (dict(n=math.nan), "n must be a finite number"),
+    (dict(n=None), "n must be a finite number"), (dict(max_iter=0), "max_iter"),
+    (dict(scaled_prior_variance=-1), "scaled_prior_variance"),
+    (dict(scaled_prior_variance=50), "scaled_prior_variance"),
+    (dict(estimate_residual_variance="FALSE"), "estimate_residual_variance must be True or False"),
+    (dict(check_ld="no"), "check_ld must be True or False"),
+])
+def test_invalid_arguments_say_what_is_wrong(change, message):
+    z, R = region(6)
+    with pytest.raises(ValueError, match=message):
+        fit(z, R, **{"n": 5000, **change})
+
+
+def test_other_invalid_inputs():
+    z, R = region(6)
+    with pytest.raises(TypeError, match="R must be a dense matrix"):
+        fit(z, np.array([["a"]]), 5000)
+    with pytest.raises(ValueError, match="at least one Z-score"):
+        fit_batch(np.empty((120, 0)), R, 5000)
+    assert np.array_equal(fit(z, R, 5000, L=10.0).pip, fit(z, R, 5000).pip)
+    assert np.array_equal(fit(z, R, 5000, dtype=np.float32).pip, fit(z, R, 5000, dtype=torch.float32).pip)
+    nothing = fit_batch(np.stack([z, z], 1), R, 5000, mask=np.stack([np.ones(120, bool), np.zeros(120, bool)], 1))
+    assert nothing.error[1] == "The column has no variants" and np.isnan(nothing.s[1]) and nothing.error[0] is None
+    weights = np.ones(120)
+    weights[3] = np.inf
+    with pytest.raises(FitError, match="missing value"):
+        fit(z, R, 5000, prior_weights=weights)
+
+
+def test_imports_without_the_resource_module():
+    code = "import sys; sys.modules['resource'] = None; import susie_torch.stages as s; print(s.host_peak_gib() > 0)"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+
+
+def test_cli_reports_bad_files_in_one_line(tmp_path, capsys):
+    z, R = region(10, p=60)
+    np.savetxt(tmp_path / "z.txt", z)
+    R.tofile(tmp_path / "ld.f64")
+    args = [str(tmp_path / "z.txt"), str(tmp_path / "ld.f64"), "5000", "10", "0.95", str(tmp_path / "out"), "none",
+            "FALSE", "TRUE"]
+    assert main(args) == 2 and "28,800 bytes" in capsys.readouterr().err
+    assert main([str(tmp_path / "absent.txt"), *args[1:]]) == 2 and "absent.txt" in capsys.readouterr().err
+    (tmp_path / "z.txt").write_text("z\n1.0\n")
+    assert main(args) == 2 and "numbers only" in capsys.readouterr().err
+    assert not any(tmp_path.glob("out*"))
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert "susie-torch 0." in capsys.readouterr().out
 
 
 def test_xcorr_changes_only_the_last_bit_of_purity(batch):
@@ -277,6 +373,20 @@ def test_defaults_match_susie_rss(tmp_path):
     assert abs(ours.s - expected[0]) <= TOL
     assert np.abs(ours.pip - expected[1:151]).max() <= TOL
     assert np.array_equal(ours.cs, expected[151:], equal_nan=True) and np.isfinite(ours.cs).any()
+
+
+@pytest.mark.skipif(SUSIER != "0.12.35", reason="needs Rscript with susieR 0.12.35")
+def test_asymmetric_r_matches_susie_rss(tmp_path):
+    z, R = region(11, p=150, causal=3)
+    R = R + np.triu(np.random.default_rng(1).normal(0, 0.01, R.shape), 1)
+    np.savetxt(tmp_path / "z.txt", z)
+    np.savetxt(tmp_path / "R.txt", R)
+    code = ('z <- scan("z.txt", quiet = TRUE); R <- matrix(scan("R.txt", quiet = TRUE), length(z), byrow = TRUE); '
+            'f <- susieR::susie_rss(z, R, n = 5000); cat(sprintf("%.17g", f$pip), sep = "\\n")')
+    out = subprocess.run([RSCRIPT, "-e", code], cwd=tmp_path, capture_output=True, text=True, check=True)
+    with pytest.warns(UserWarning, match="not symmetric"):
+        ours = fit(z, R, 5000, check_ld=False)
+    assert np.abs(ours.pip - np.array(out.stdout.split(), dtype=float)).max() <= TOL
 
 
 @pytest.mark.skipif(SUSIER not in ("0.12.35", "0.14.2"), reason="needs Rscript with susieR 0.12.35 or 0.14.2")
