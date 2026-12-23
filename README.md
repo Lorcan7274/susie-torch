@@ -14,7 +14,7 @@ SuSiE fine-mapping of GWAS summary statistics in PyTorch (CPU & GPU), 80× faste
 pip install susie-torch
 ```
 
-It needs Python 3.10 or later and PyTorch 2.3 or later. GPU support means an NVIDIA GPU, through CUDA. On Linux, pip installs a PyTorch that includes CUDA; on Windows, or for a smaller CPU-only install, [install PyTorch first](https://pytorch.org/get-started/locally/). A float64 fit of 16,000 variants used 11.5 GiB of GPU memory; `device="cpu"` keeps a fit off the GPU.
+It needs Python 3.10 or later and PyTorch 2.3 or later. GPU support means an NVIDIA GPU, through CUDA. On Linux, pip installs a PyTorch that includes CUDA; on Windows, or for a smaller CPU-only install, [install PyTorch first](https://pytorch.org/get-started/locally/). A float64 fit of 16,000 variants used 11.5 GiB of GPU memory; `device="cpu"` keeps a fit off the GPU. The tests run on Linux and Windows; macOS is untested.
 
 ## Usage
 
@@ -62,7 +62,7 @@ On first use it installs the Python package and PyTorch. The result works with s
 
 ## Benchmark
 
-Timed on FASRC's Cannon cluster, on UK Biobank LD blocks with Z-scores simulated from each block, n = 200,000 and L = 10. susieR is version 0.12.35 with OpenBLAS on 8 cores of an Intel Xeon Platinum 8268; susie-torch ran on the same 8 cores and on one NVIDIA H200. Every engine did the same work: the LD check, then the fit with a starting prior variance of 1e-4 and purity over all pairs. Each point in the first figure is the median over 8 regions per block, and the H200's times start with the LD matrix in memory.
+Timed on FASRC's Cannon cluster, on UK Biobank LD blocks with Z-scores simulated from each block, n = 200,000 and L = 10. susieR is version 0.12.35 with OpenBLAS on 8 cores of an Intel Xeon Platinum 8268; susie-torch ran on the same 8 cores and on one NVIDIA H200. Every engine did the same work: the LD check, then the fit with a starting prior variance of 1e-4 and purity over all pairs. Each point in the first figure is the median over 8 regions per block, and the H200's times start with the LD matrix in memory. The grey line is susieR with R's reference BLAS on one core.
 
 The H200 is 11 times faster than susieR at 2,000 variants and 82 times at 16,000 (3.6 s against 291 s). On the same 8 CPU cores, susie-torch is 2 to 3 times faster than susieR. Most of the time saved is in the LD check. [susie_fast](https://github.com/fast-genetics/susie_fast), a Rust reimplementation of `susie_rss` run on one core, has no LD check, as `susie_rss` has none; on the fit alone it beats the H200 up to 4,000 variants.
 

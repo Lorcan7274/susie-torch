@@ -75,7 +75,7 @@ Once, on a login node, after loading Python and R (on FASRC, `module load python
 bench/setup_cluster.sh
 ```
 
-It prints the four variables the run needs. To see whether an H200 is free, and when Slurm would start the GPU job:
+It prints the four variables the run needs. One of them points at gwas2atlas, the fine-mapping pipeline susie-torch was first written for, which the script clones: the benchmark cuts its LD blocks with that pipeline's code. To see whether an H200 is free, and when Slurm would start the GPU job:
 
 ```bash
 bench/check_h200.sh
